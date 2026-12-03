@@ -56,6 +56,31 @@ class AllowlistRules(unittest.TestCase):
                     allow.check(LISTED)
             self.assertIn("allowlist", boards.Allowlist.load(broken).problem)
 
+    def test_a_serial_must_be_ascii(self):
+        # upper() turns some non-ASCII letters into ASCII ones: such a serial must not match
+        allow = boards.Allowlist([{"serial": "SS0123"}])
+        for claimed in ("\u00df0123", "\u017f\u017f0123"):
+            self.assertIsNone(boards.normalise(claimed))
+            with self.assertRaises(boards.Refused):
+                allow.check(claimed)
+        self.assertEqual(allow.check("ss0123")["serial"], "SS0123")
+
+    def test_an_allowlist_that_cannot_be_read_refuses_everything(self):
+        with tempfile.TemporaryDirectory() as d:      # a folder where the file should be
+            path = pathlib.Path(d) / "boards.local.json"
+            real_read = pathlib.Path.read_text
+
+            def denied(self, *a, **k):
+                raise PermissionError(13, "denied")
+            path.write_text("{}", "utf-8")
+            pathlib.Path.read_text = denied
+            try:
+                allow = boards.Allowlist.load(path)
+            finally:
+                pathlib.Path.read_text = real_read
+            self.assertEqual(allow.entries, [])
+            self.assertIn("cannot be read", allow.problem)
+
     def test_never_list_wins_over_the_allowlist(self):
         allow = boards.Allowlist([{"serial": NEVER, "label": "in service"}], never=[NEVER])
         with self.assertRaises(boards.Refused):
@@ -300,6 +325,12 @@ class Download(SessionCase):
 
 
 class Recording(SessionCase):
+    def test_bin_and_csv_names_are_free_together(self):
+        with tempfile.TemporaryDirectory() as d:
+            (pathlib.Path(d) / "flight-x.csv").write_text("kept", "utf-8")     # a .csv with no .bin
+            path = link.unique_path(d, "flight-x", ".bin", also=(".csv",))
+            self.assertEqual(path.name, "flight-x-2.bin")
+
     def test_live_recording_is_a_log_file(self):
         s = self.start(lambda device: fakeboard.FakeBoard(VEH))
         s.connect("b0")
@@ -372,6 +403,20 @@ class Server(unittest.TestCase):
         self.assertEqual(self.request("POST", "/api/disconnect", {})[0], 403)
         self.assertEqual(self.post("/api/disconnect", {}, Origin="http://example.org")[0], 403)
         self.assertEqual(self.post("/api/disconnect", {}, Origin="http://127.0.0.1:%d" % self.port)[0], 200)
+
+    def test_no_other_page_may_frame_this_one(self):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        conn.request("GET", "/", headers={"Host": "127.0.0.1:%d" % self.port})
+        res = conn.getresponse()
+        res.read()
+        conn.close()
+        self.assertEqual(res.getheader("X-Frame-Options"), "DENY")
+        self.assertEqual(res.getheader("Content-Security-Policy"), "frame-ancestors 'none'")
+
+    def test_chunked_bodies_and_loose_values_are_refused(self):
+        self.assertEqual(self.post("/api/disconnect", {}, **{"Transfer-Encoding": "chunked"})[0], 400)
+        for on in ("false", "true", 1, None):
+            self.assertEqual(self.post("/api/record", {"on": on})[0], 400, on)
 
     def test_connect_takes_only_an_allowlist_id(self):
         for board in ("COM3", "COM9", OTHER, LISTED, "b1", "", None, 0, ["b0"]):

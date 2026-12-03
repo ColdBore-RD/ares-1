@@ -127,7 +127,8 @@ export class ReplayView {
     let log;
     try {
       const bytes = new Uint8Array(buffer);
-      const isCsv = /\.csv$/i.test(name) || bytes[0] === 0x23;
+      const head = new TextDecoder().decode(bytes.subarray(0, 24));
+      const isCsv = /\.csv$/i.test(name) || head.startsWith('# ares-1 flight log csv');
       log = isCsv ? parseCsv(new TextDecoder().decode(bytes)) : decodeLog(bytes);
     } catch (e) {
       return this._error(e.message);

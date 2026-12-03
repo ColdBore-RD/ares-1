@@ -35,10 +35,12 @@ class GenericPatterns(unittest.TestCase):
 
     def test_private_network(self):
         self.assertEqual(rules(J(["host.example", ".ts", ".net"])), ["private network name"])
-        self.assertEqual(rules(J(["192", ".168", ".1.20"])), ["private IPv4"])
-        self.assertEqual(rules(J(["10", ".0.0", ".5"])), ["private IPv4"])
-        self.assertEqual(rules(J(["100", ".101", ".1.1"])), ["private IPv4"])
-        self.assertEqual(rules("127.0.0.1 and 0.0.0.0 and 8.8.8.8 and version 10.0.26200"), [])
+        self.assertEqual(rules(J(["192", ".168", ".1.20"])), ["IP address"])
+        self.assertEqual(rules(J(["10", ".0.0", ".5"])), ["IP address"])
+        self.assertEqual(rules(J(["100", ".101", ".1.1"])), ["IP address"])
+        self.assertEqual(rules(J(["a public one: 93.184", ".216.34"])), ["IP address"])
+        self.assertEqual(rules(J(["203.0", ".113.9:8080"])), ["IP address"])
+        self.assertEqual(rules("127.0.0.1 and 0.0.0.0 and 8.8.8.8 and version 10.0.26200 and 1.2.3"), [])
 
     def test_email(self):
         self.assertEqual(rules(J(["someone", "@", "example", ".org"])), ["email address"])
@@ -103,6 +105,44 @@ class CommandLine(unittest.TestCase):
                 self.assertEqual(leak_check.main([str(clean)]), 0)
                 self.assertEqual(leak_check.main([str(dirty)]), 1)
             self.assertIn("[home path]", out.getvalue())
+
+
+class History(unittest.TestCase):
+    """A leak that was committed and then deleted is still in the history that a push publishes."""
+
+    def git(self, root, *args):
+        import subprocess
+        subprocess.run(["git", "-C", str(root), "-c", "commit.gpgsign=false", "-c", "core.hooksPath=",
+                        "-c", "user.name=Test", "-c", "user.email=test@invalid", *args],
+                       check=True, capture_output=True)
+
+    def test_deleted_file_and_tag_message_are_found(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = pathlib.Path(d)
+            self.git(root, "init", "-q")
+            (root / "note.txt").write_text(J(["host at 198.51", ".100.7\n"]), "utf-8")
+            self.git(root, "add", "note.txt")
+            self.git(root, "commit", "-q", "-m", "add a note")
+            self.git(root, "rm", "-q", "note.txt")
+            (root / "ok.txt").write_text("nothing here\n", "utf-8")
+            self.git(root, "add", "ok.txt")
+            self.git(root, "commit", "-q", "-m", "remove the note")
+            self.git(root, "tag", "-a", "v0", "-m", J(["built in /ho", "me/", "someone"]))
+            hits, versions = leak_check.history_hits(["zz-private-term"], root)
+            found = sorted((where.split("@")[0], rule) for where, _line, rule, _found in hits)
+            self.assertEqual(found, [("note.txt", "IP address"), ("tag messages", "home path")])
+            self.assertEqual(versions, 2)
+
+    def test_identity_is_checked_against_private_terms_only(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = pathlib.Path(d)
+            self.git(root, "init", "-q")
+            (root / "ok.txt").write_text("nothing here\n", "utf-8")
+            self.git(root, "add", "ok.txt")
+            self.git(root, "commit", "-q", "-m", "first")
+            self.assertEqual(leak_check.history_hits([], root)[0], [])      # the address alone passes
+            hits, _ = leak_check.history_hits(["test@invalid"], root)
+            self.assertEqual({where for where, *_ in hits}, {"commit identity"})
 
 
 if __name__ == "__main__":

@@ -23,7 +23,7 @@ class Refused(Exception):
 
 def normalise(serial):
     """A USB serial number in one spelling: upper case, no separators. None when empty."""
-    if not serial:
+    if not serial or not str(serial).isascii():     # upper() would turn some letters into ASCII
         return None
     s = re.sub(r"[-:\s]", "", str(serial)).upper()
     return s or None
@@ -65,6 +65,9 @@ class Allowlist:
         try:
             cfg = json.loads(path.read_text("utf-8"))
             return cls(cfg.get("boards", []), cfg.get("never", []))
+        except OSError as e:
+            return cls(problem="The allowlist file cannot be read, so every board is refused: %s"
+                               % type(e).__name__)
         except (ValueError, AttributeError, TypeError) as e:
             return cls(problem="The allowlist file is not valid, so every board is refused: %s" % e)
 

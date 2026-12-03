@@ -147,7 +147,8 @@ export class AttitudeEstimator {
  * On the pad the accelerometer gives the tilt and the gyro bias is learned. From launch the
  * estimate is gyro only. After a restart, a hole in the data or a gyro at its limit the
  * attitude is lost until the rocket is still again. Samples more than 50 ms apart (the 1 Hz
- * parts of a log) cannot be integrated.
+ * parts of a log) cannot be integrated: each one stands alone, with the tilt from the
+ * accelerometer if it reads about 1 g, and lost if it does not.
  * Returns {q: Float32Array(4n), trust: Uint8Array(n), reason: string[] per trust change}.
  */
 export function attitudeTrack(track) {
@@ -178,9 +179,10 @@ export function attitudeTrack(track) {
       else est.alignTo(acc);
       est.update(gyr, acc, 0.001, { allowAccel, atLimit });
     } else if (dt > 0.05 || track.brk[i]) {
-      // too far apart to integrate: keep the tilt only if the accelerometer can give it
-      if (inFlight || !allowAccel) est.lose(track.brk[i] ? 'data missing' : 'samples too far apart to integrate');
-      est.restFor = allowAccel ? est.restFor + dt : 0;
+      // Too far apart to integrate. What the board did in between is not known, so the
+      // attitude is lost here, and it comes back only if the accelerometer can give the tilt.
+      est.lose(track.brk[i] ? 'data missing' : 'samples too far apart to integrate');
+      est.restFor = 0;
       if (allowAccel && Math.abs(vLen(acc) / G0 - 1) < 0.1) {
         est.alignTo(acc);
         if (!inFlight) {

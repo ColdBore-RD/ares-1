@@ -115,7 +115,7 @@ export function analyze(track) {
   // sinking. The logged LANDED state comes some seconds later, after the computer has seen
   // no movement for a while.
   if (out.apogee) {
-    const low = Math.max(3, 0.02 * out.apogee.alt);
+    const low = Math.min(Math.max(3, 0.02 * out.apogee.alt), 0.5 * out.apogee.alt);
     for (let i = out.apogee.index; i < n; i++) {
       if (fit.value[i] < low && Math.abs(fit.slope[i]) < 1.0) {
         out.touchdown = { t: track.t[i], index: i };

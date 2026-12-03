@@ -138,3 +138,36 @@ test('replay of the synthetic flight: the nose follows the truth through the asc
   assert.equal(at(ev.landing + 8), TRUST.REF);
   assert.ok(att.notes.some((n) => /restart/.test(n.text)));
 });
+
+/** A minimal track: rest upright on the pad at 100 Hz, with one sample replaced. */
+function padTrack(n, change) {
+  const tr = {
+    n, t: new Float64Array(n), seg: new Int32Array(n), brk: new Uint8Array(n), bad: new Uint8Array(n),
+    state: new Uint8Array(n), acc: new Float32Array(3 * n), gyr: new Float32Array(3 * n), rawG: new Int16Array(3 * n),
+  };
+  for (let i = 0; i < n; i++) {
+    tr.t[i] = i * 0.01;
+    tr.acc[3 * i + 2] = G0;
+  }
+  change(tr);
+  return tr;
+}
+
+test('a hole on the pad: the attitude is lost unless the accelerometer gives it back', () => {
+  // The board was moved during the hole and is still shaking after it: nothing gives the tilt.
+  const shaken = padTrack(400, (tr) => {
+    tr.brk[200] = 1;
+    for (let i = 200; i < 400; i++) { tr.t[i] += 3; tr.acc[3 * i] = 0.4 * G0; tr.acc[3 * i + 2] = 1.2 * G0; }
+  });
+  const a = attitudeTrack(shaken);
+  assert.equal(a.trust[199], TRUST.REF);
+  assert.equal(a.trust[200], TRUST.LOST);
+  // The same hole, but the board is still after it: the tilt comes back from gravity at once.
+  const still = padTrack(400, (tr) => {
+    tr.brk[200] = 1;
+    for (let i = 200; i < 400; i++) tr.t[i] += 3;
+  });
+  const b = attitudeTrack(still);
+  assert.equal(b.trust[200], TRUST.REF);
+  assert.ok(tiltDeg([b.q[800], b.q[801], b.q[802], b.q[803]]) < 1);
+});

@@ -4,6 +4,8 @@ Every line from the board is `<body>*<CRC>`: the body is ASCII, fields separated
 the first field is the line type, and CRC is CRC-16/CCITT-FALSE of the body as 4 upper-case
 hex digits. A line that fails the check is dropped and counted, never used.
 """
+import re
+
 from .crc import crc16, crc32
 
 MAX_LINE = 200
@@ -26,7 +28,7 @@ def parse(line):
         return None
     body, tail = line[:-5], line[-4:]
     try:
-        if int(tail, 16) != crc16(body.encode("ascii")) or tail != tail.upper():
+        if not _CRC_TEXT.fullmatch(tail) or int(tail, 16) != crc16(body.encode("ascii")):
             return None
     except (ValueError, UnicodeEncodeError):
         return None
@@ -63,6 +65,11 @@ def parse_info(fields):
     return info
 
 
+_CRC_TEXT = re.compile(r"[0-9A-F]{4}")          # exactly as the spec writes it
+_HEX = re.compile(r"[0-9A-Fa-f]+")
+MAX_FILE = 16 * 1024 * 1024                    # a larger announced size is refused, not allocated
+
+
 class DumpReceiver:
     """Collects one file from `B`, `D` and `E` lines. No input or output of its own.
 
@@ -90,12 +97,16 @@ class DumpReceiver:
                 index, size, crc = int(fields[1]), int(fields[2]), int(fields[3], 16)
                 if index != self.index:
                     self.rejected += 1
+                elif not 0 <= size <= MAX_FILE:
+                    self.error = "the board announced a file of %d bytes; the limit is %d" % (size, MAX_FILE)
                 elif self.size is None:
                     self.size, self.crc32 = size, crc
                     self.data, self.have = bytearray(size), bytearray(size)
                 elif (size, crc) != (self.size, self.crc32):
                     self.error = "the board announced a different file on the second pass"
             elif kind == "D" and len(fields) == 3 and self.size is not None:
+                if not _HEX.fullmatch(fields[1]) or not _HEX.fullmatch(fields[2]):
+                    raise ValueError("not hex")       # no sign, no spaces
                 offset, chunk = int(fields[1], 16), bytes.fromhex(fields[2])
                 if not chunk or offset + len(chunk) > self.size:
                     self.rejected += 1
@@ -118,23 +129,22 @@ class DumpReceiver:
                 self.ends += 1
             elif kind == "X":
                 self.error = "the board refused: " + ",".join(fields[1:])
-        except ValueError:
+        except (ValueError, OverflowError):
             self.rejected += 1
 
     def missing(self, max_chunk=4096):
         """Byte ranges not yet received, as (offset, length), each at most max_chunk long."""
         if self.size is None:
             return []
-        out, i, n = [], 0, self.size
-        while i < n:
-            if self.have[i]:
-                i += 1
-                continue
-            j = i
-            while j < n and not self.have[j] and j - i < max_chunk:
-                j += 1
-            out.append((i, j - i))
-            i = j
+        out, n = [], self.size
+        i = self.have.find(b"\x00")
+        while i != -1:
+            end = self.have.find(b"\x01", i)        # the end of this run of missing bytes
+            end = n if end == -1 else end
+            while i < end:
+                out.append((i, min(max_chunk, end - i)))
+                i += max_chunk
+            i = self.have.find(b"\x00", end)
         return out
 
     def result(self):

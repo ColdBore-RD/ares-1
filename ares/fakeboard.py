@@ -110,9 +110,11 @@ class FakeBoard:
             self._send("K,list")
         elif parts[0] == "dump":
             try:
-                index = int(parts[1]) if len(parts) > 1 else 0
-                start = int(parts[2]) if len(parts) > 2 else 0
-                length = int(parts[3]) if len(parts) > 3 else len(self.log) - start
+                if len(parts) not in (2, 4):
+                    raise ValueError("dump <index> or dump <index> <offset> <length>")
+                index = int(parts[1])
+                start = int(parts[2]) if len(parts) == 4 else 0
+                length = int(parts[3]) if len(parts) == 4 else len(self.log)
             except ValueError:
                 return self._send("X,badarg,dump takes numbers")
             if index != 0 or not self.log:

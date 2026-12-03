@@ -82,6 +82,7 @@ board:  E,0,42144*....
 - `B` gives the size of the file in bytes and its CRC-32 (the one used by zip and PNG; check value 0xCBF43926 for `123456789`), as 8 hex digits.
 - `D` gives the byte offset as 8 hex digits and up to 32 bytes as upper-case hex.
 - The helper puts every valid `D` line at its offset. After `E`, or when the board has been quiet for one second, it asks again for every range it does not have (`dump <index> <offset> <length>`, many requests in one pass). It stops after three passes that bring nothing new.
+- The helper refuses a file that is announced as larger than 16 MiB, and it takes offsets and data only as plain hex digits (no sign, no spaces).
 - The download is good only when every byte has arrived **and** the CRC-32 of the whole file equals the one in the `B` line. Otherwise nothing is saved.
 - Two valid lines that disagree about the same bytes, or a second `B` line with another size or CRC, end the download with an error.
 

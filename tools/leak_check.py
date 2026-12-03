@@ -3,18 +3,23 @@
     python tools/leak_check.py FILE...           check these files
     python tools/leak_check.py --all             check every file that git tracks
     python tools/leak_check.py --commit-msg FILE check a commit message
-    python tools/leak_check.py --history         check every commit message and ref name
+    python tools/leak_check.py --history         check every commit: all file versions, messages,
+                                                 author and committer names, tags, ref names
 
 Two kinds of rule:
   1. Generic patterns (below): hardware addresses, user-profile paths, private network
-     addresses, email addresses, map coordinates.
+     names, IP addresses, email addresses, map coordinates.
   2. Private terms: exact strings listed in tools/leak-terms.local.txt, one per line.
      That file is not tracked. tools/leak-terms.example.txt shows the layout.
+
+Limits: names of people and machines, and serial numbers written without separators, are
+found only through the private terms, so only on a machine that has that file. CI runs the
+generic patterns alone. A coordinate with fewer than four decimals is not found.
 
 Generic patterns are skipped for the paths in GENERIC_EXCLUDED. Private terms are checked
 everywhere, including those paths and binary files. There is no inline "allow" comment.
 
-Exit status: 0 clean, 1 at least one hit, 2 could not run.
+Exit status: 0 clean, 1 at least one hit, 2 could not run (git failed).
 """
 import argparse
 import pathlib
@@ -40,9 +45,10 @@ GENERIC = [
     ("drive path", r"(?<![A-Za-z0-9])[A-Za-z]:[\\/](?![/\s])"),
     ("home path", r"/home/[a-z_][\w.-]*|/Users/[A-Za-z]"),
     ("private network name", r"\.ts\.net\b|\btail[0-9a-f]{5,8}\b|\.local\b(?=[:/])|[.]lan\b"),
-    ("private IPv4", r"(?<![\d.])(?:10\.%s\.%s\.%s|192\.168\.%s\.%s|172\.(?:1[6-9]|2\d|3[01])\.%s\.%s"
-                     r"|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.%s\.%s|169\.254\.%s\.%s)(?![\d.])"
-                     % ((_OCTET,) * 11)),
+    # Every dotted quad except the loopback address, the all-zero address and one well-known
+    # public resolver (8.8.8.8), which names nobody's machine.
+    ("IP address", r"(?<![\d.])(?!(?:127\.0\.0\.1|0\.0\.0\.0|8\.8\.8\.8)(?![\d.]))%s\.%s\.%s\.%s(?![\d.])"
+                   % ((_OCTET,) * 4)),
     ("email address", r"[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[A-Za-z]{2,}\b"),
 ]
 _COORD_PAIR = re.compile(r"(?<![\d.])(-?\d{1,3}\.\d{4,})\s*[,;]\s*(-?\d{1,3}\.\d{4,})(?!\d)")
@@ -122,7 +128,7 @@ def term_hits(data, terms):
 
 
 def excluded(rel):
-    return any(rel.startswith(prefix) for prefix in GENERIC_EXCLUDED)
+    return any(rel.startswith(prefix) for prefix in GENERIC_EXCLUDED)   # "path@commit" too
 
 
 def check_bytes(rel, data, terms):
@@ -151,9 +157,35 @@ def mask(found):
     return found if len(found) <= 4 else found[:3] + "..." + found[-1:]
 
 
-def _git(*args):
-    return subprocess.run(["git", "-C", str(ROOT), *args], check=True, capture_output=True,
+def _git(*args, root=None):
+    return subprocess.run(["git", "-C", str(root or ROOT), *args], check=True, capture_output=True,
                           text=True, encoding="utf-8").stdout
+
+
+def history_hits(terms, root=None):
+    """Hits in everything a push would publish: every version of every file in every commit,
+    commit and tag messages, ref names, and (private terms only) author and committer names.
+    Returns (hits, number of file versions read)."""
+    root = root or ROOT
+    hits = check_text("commit messages", _git("log", "--all", "--format=%B", root=root), terms)
+    hits += check_text("ref names", _git("for-each-ref", "--format=%(refname:short)", root=root), terms)
+    hits += check_text("tag messages", _git("for-each-ref", "--format=%(contents)", "refs/tags", root=root), terms)
+    # The commit identity is an address on purpose, so only the private terms apply to it.
+    who = _git("log", "--all", "--format=%an <%ae>%n%cn <%ce>", root=root)
+    hits += [("commit identity", line, rule, found)
+             for line, rule, found in term_hits(who.encode("utf-8"), terms)]
+    blobs = {}
+    for commit in _git("rev-list", "--all", root=root).split():
+        for entry in _git("ls-tree", "-r", "-z", commit, root=root).split("\0"):
+            meta, _, path = entry.partition("\t")
+            parts = meta.split()
+            if len(parts) == 3 and parts[1] == "blob":
+                blobs.setdefault((parts[2], path), commit)
+    for (sha, path), commit in sorted(blobs.items(), key=lambda kv: kv[0][1]):
+        data = subprocess.run(["git", "-C", str(root), "cat-file", "blob", sha],
+                              check=True, capture_output=True).stdout
+        hits += check_bytes("%s@%s" % (path, commit[:7]), data, terms)
+    return hits, len(blobs)
 
 
 def main(argv=None):
@@ -187,17 +219,26 @@ def main(argv=None):
 
     if args.commit_msg:
         hits += check_text("commit message", pathlib.Path(args.commit_msg).read_text("utf-8", "replace"), terms)
-        hits += check_text("branch name", _git("symbolic-ref", "--short", "-q", "HEAD"), terms)
+        try:
+            hits += check_text("branch name", _git("symbolic-ref", "--short", "-q", "HEAD"), terms)
+        except subprocess.CalledProcessError:
+            pass                                   # detached HEAD (a rebase): no branch to name
+    versions = 0
     if args.history:
-        hits += check_text("commit messages", _git("log", "--all", "--format=%B"), terms)
-        hits += check_text("ref names", _git("for-each-ref", "--format=%(refname:short)"), terms)
+        more, versions = history_hits(terms)
+        hits += more
 
     for where, line, rule, found in hits:
         print(f"LEAK {where}:{line}  [{rule}]  {mask(found)}")
     note = "" if terms else " (no private term list on this machine)"
-    print(f"leak check: {seen} files, {len(hits)} hits{note}")
+    past = f", {versions} file versions in history" if args.history else ""
+    print(f"leak check: {seen} files{past}, {len(hits)} hits{note}")
     return 1 if hits else 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except subprocess.CalledProcessError as e:
+        print("leak check could not run: git %s failed" % " ".join(e.cmd[3:4]))
+        sys.exit(2)

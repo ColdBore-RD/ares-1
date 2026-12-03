@@ -57,7 +57,8 @@ The helper opens **only** boards on your list:
 - Serials under `"never"` are refused even if they are also listed under `"boards"`. Use it for a board that must not be disturbed.
 - With no list, or a list that cannot be read, every board is refused.
 - The page shows the last four characters of a serial, never the whole serial.
-- The port is opened with DTR and RTS low, so opening it does not reset the board.
+- The port is opened with DTR and RTS low, to keep the board from resetting when the port opens. This held on the first board it was tried with; another board or driver can still reset.
+- The board is found by its serial number, and the port is then opened by the name the system gave it. A board swapped in that instant is not noticed.
 
 ## What the numbers mean, and what they cannot tell you
 
@@ -111,7 +112,9 @@ npm test
 python tools/leak_check.py --all --history
 ```
 
-`npm test` needs Node 22 or newer and installs nothing. The same three commands run in CI, with the pre-commit hooks.
+`npm test` needs Node 22 or newer and installs nothing. The same three commands run in CI, with the pre-commit hooks and a secret scan of every commit.
+
+The leak check reads every tracked file and, with `--history`, every version of every file in every commit. Its generic patterns (addresses, user paths, coordinates) run everywhere. Names of people and machines, and serial numbers written without separators, are found only through a private term list that stays on the maintainer's machine, so CI does not check those.
 
 ## Roadmap
 

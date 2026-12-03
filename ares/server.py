@@ -74,6 +74,8 @@ def make_handler(app, port):
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Frame-Options", "DENY")          # no other page may frame this one
+            self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
             for k, v in extra:
                 self.send_header(k, v)
             self.end_headers()
@@ -132,7 +134,7 @@ def make_handler(app, port):
                 length = int(self.headers.get("Content-Length") or 0)
             except ValueError:
                 length = -1
-            if not 0 <= length <= 4096:
+            if not 0 <= length <= 4096 or self.headers.get("Transfer-Encoding"):
                 self.close_connection = True
                 return self._send(400, b"Bad request.\n")
             raw = self.rfile.read(length)
@@ -160,7 +162,9 @@ def make_handler(app, port):
                     app.session.request_download(int(body.get("index", 0)))
                     return self._json({"ok": True})
                 if path == "/api/record":
-                    app.session.record(bool(body.get("on")))
+                    if not isinstance(body.get("on"), bool):
+                        raise ValueError("on must be true or false")
+                    app.session.record(body["on"])
                     return self._json({"ok": True})
             except boards.Refused as why:
                 return self._json({"ok": False, "message": "Refused: %s." % why}, 403)

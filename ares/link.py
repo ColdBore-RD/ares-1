@@ -61,13 +61,14 @@ class Hub:
                 self.unsubscribe(q)
 
 
-def unique_path(folder, stem, suffix):
-    """A path that does not exist yet: stem.suffix, then stem-2.suffix, and so on."""
+def unique_path(folder, stem, suffix, also=()):
+    """A path that does not exist yet: stem.suffix, then stem-2.suffix, and so on.
+    The same name with each suffix in `also` must be free too."""
     folder = pathlib.Path(folder)
     n = 1
     while True:
         path = folder / ("%s%s%s" % (stem, "" if n == 1 else "-%d" % n, suffix))
-        if not path.exists():
+        if not path.exists() and not any(path.with_suffix(s).exists() for s in also):
             return path
         n += 1
 
@@ -78,7 +79,7 @@ def save_download(data_dir, data, vehicle, stamp=None, prefix="flight"):
     data_dir = pathlib.Path(data_dir)
     data_dir.mkdir(parents=True, exist_ok=True)
     stamp = stamp or datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-    bin_path = unique_path(data_dir, "%s-%s" % (prefix, stamp), ".bin")
+    bin_path = unique_path(data_dir, "%s-%s" % (prefix, stamp), ".bin", also=(".csv",))
     with open(bin_path, "xb") as f:               # "x": fail instead of overwriting
         f.write(data)
     log = lf.decode(data)
@@ -203,6 +204,10 @@ class Session(threading.Thread):
             except OSError:
                 self._set("unplugged", "The board was unplugged.")
                 self._stop_evt.wait(0.3)
+            except Exception as e:      # a bug or a hostile line: say so, and let go of the port
+                self.disconnect()
+                self._set("error", "Stopped after an internal error (%s). Connect again." % type(e).__name__)
+                self._stop_evt.wait(1.0)
             finally:
                 self._close_recording()
                 self.rate_hz = self.imu = None      # values of a closed port are not current

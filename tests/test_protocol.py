@@ -118,5 +118,52 @@ class Dump(unittest.TestCase):
         self.assertEqual(rx.result(), (DATA, None))
 
 
+class Strictness(unittest.TestCase):
+    """Lines from the port are untrusted input."""
+
+    def test_checksum_text_is_exactly_four_upper_case_hex_digits(self):
+        self.assertEqual(pr.crc16(b"Y,7"), 0x09FC)
+        self.assertEqual(pr.parse("Y,7*09FC"), ["Y", "7"])
+        for tail in ("9_FC", " 9FC", "+9FC", "09fc"):
+            self.assertIsNone(pr.parse("Y,7*" + tail), tail)
+
+    def test_an_absurd_file_size_is_an_error_not_an_allocation(self):
+        for size in (pr.MAX_FILE + 1, 10 ** 12, 10 ** 30, -1):
+            rx = pr.DumpReceiver(0)
+            rx.feed(["B", "0", str(size), "00000000"])
+            self.assertIsNone(rx.data, size)
+            self.assertTrue(rx.error or rx.rejected, size)
+            self.assertIsNone(rx.result()[0])
+
+    def test_offsets_and_data_are_plain_hex(self):
+        rx = pr.DumpReceiver(0)
+        rx.feed(["B", "0", "8", "%08X" % crc32(bytes(8))])
+        for fields in (["D", "-0", "00"], ["D", "+0", "00"], ["D", "0", "00 00"], ["D", " 0", "00"], ["D", "0", "0"]):
+            rx.feed(fields)
+        self.assertEqual((rx.lines, rx.rejected, rx.error), (0, 5, None))
+
+    def test_missing_ranges_match_a_plain_scan(self):
+        rnd = random.Random(7)
+        for _ in range(50):
+            size = rnd.randrange(0, 300)
+            rx = pr.DumpReceiver(0)
+            rx.feed(["B", "0", str(size), "00000000"])
+            for i in range(size):
+                if rnd.random() < 0.6:
+                    rx.have[i] = 1
+            chunk = rnd.choice((1, 7, 32, 4096))
+            want, i = [], 0
+            while i < size:
+                if rx.have[i]:
+                    i += 1
+                    continue
+                j = i
+                while j < size and not rx.have[j] and j - i < chunk:
+                    j += 1
+                want.append((i, j - i))
+                i = j
+            self.assertEqual(rx.missing(chunk), want)
+
+
 if __name__ == "__main__":
     unittest.main()
