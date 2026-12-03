@@ -12,7 +12,7 @@ Status: **version 1, a proof of concept.** The first vehicle is Peregrine-1, a 3
 
 ## Try it without hardware
 
-You need Python 3.10 or newer. Nothing is installed.
+You need Python 3.11 or newer. Nothing is installed.
 
 ```
 python -m ares serve --demo
