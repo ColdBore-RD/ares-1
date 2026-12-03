@@ -77,6 +77,7 @@ class DumpReceiver:
         self.data = None
         self.have = None
         self.ended = False
+        self.ends = 0              # `E` lines seen
         self.error = None
         self.lines = self.duplicates = self.rejected = 0
 
@@ -114,6 +115,7 @@ class DumpReceiver:
                 self.have[span] = b"\x01" * len(chunk)
             elif kind == "E" and len(fields) == 3 and int(fields[1]) == self.index:
                 self.ended = True
+                self.ends += 1
             elif kind == "X":
                 self.error = "the board refused: " + ",".join(fields[1:])
         except ValueError:

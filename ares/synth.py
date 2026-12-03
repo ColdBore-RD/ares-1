@@ -525,7 +525,7 @@ def main(args):
     out = pathlib.Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_bytes(data)
-    out.with_suffix(".truth.json").write_text(json.dumps(truth, indent=1) + "\n", "utf-8")
+    out.with_suffix(".truth.json").write_bytes((json.dumps(truth, indent=1) + "\n").encode("utf-8"))
     e = truth["events_s_from_ignition"]
     print("wrote %s: %d bytes, %s" % (out.name, len(data), truth["records"]))
     print("apogee %.1f m at %.2f s, landing at %.1f s after ignition"

@@ -1,0 +1,6 @@
+{
+  "boards": [
+    { "serial": "AABBCCDDEEFF", "label": "bench board" }
+  ],
+  "never": []
+}
