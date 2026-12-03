@@ -249,6 +249,72 @@ Two small ones fit beside these. The bench calibration assistant (1.1) should co
 - **Effort:** S to M.
 - **Unlocked by:** Bench.
 
+## 4.0 Bigger bets, further down the road
+
+These go past a viewer for one flight computer. Each says what was found when it was looked up (December 2026); check again before building. Status is one of: **planned** (wanted, after the versions above), **proposed** (not yet decided), **to explore** (worth a study first), **parked** (kept as an idea; today's hardware cannot do it).
+
+### One open flight file for every flight computer
+- **Status:** planned. The other bets below stand on it.
+- **You see:** open a flight from any common altimeter or flight computer and get the same replay, comparison and sharing. One documented, neutral file holds it afterwards.
+- **Needs:** the log format of this repository as the neutral file, and one importer per vendor export (this grows from "Import any flight computer's CSV" above). Sample files from owners of each device.
+- **Honest?** Yes, per input: a barometer-only altimeter gives altitude and speed, and every view that needs a gyro switches off. Vendor formats change, so each importer names the firmware versions it was tested with.
+- **Why it is open:** the phone and desktop programs that were found each serve their maker's own hardware.
+- **Effort:** M, then S for each new device.
+- **Unlocked by:** Bench, with sample files.
+
+### Close the simulation loop
+- **Status:** planned.
+- **You see:** after a flight, the simulation and the flight side by side, then one step: "fit". The drag coefficient and the motor's delivered impulse are fitted to the flight, and the corrected values are written back in the form a simulator reads, so the next simulation starts from measured values, not from guesses. A chart shows prediction error shrinking from flight to flight.
+- **Needs:** "Simulation prediction over the real flight", "Drag coefficient from coast", "Motor dyno" and "Predict the next flight" above. A writer for a simulator's override values (drag coefficient, mass, motor file).
+- **Honest?** Yes for drag and impulse, with bands. One flight cannot separate everything: a wrong mass and a wrong drag can look alike, so the mass must be weighed. Wind and launch angle stay outside the fit.
+- **Why it is open:** the common free simulator lists the import of real altimeter data as planned, not done; course material was found that does the comparison by hand in a numerics package.
+- **Effort:** M after its four parts.
+- **Unlocked by:** Flight 1; proven by Flight 2.
+
+### Target-altitude coach
+- **Status:** proposed.
+- **You see:** for a contest flight with a target altitude and a target flight time: "At today's pressure and temperature, add 12 g to reach the target. Chance of an apogee within 3 m of it: 60 %." After each flight the model of that rocket tightens.
+- **Needs:** the open flight file (teams fly contest-approved commercial altimeters, not this project's board), the fitted model of the bet above, and the day's pressure and temperature typed in.
+- **Honest?** As a band with a probability, yes. Wind, launch angle and motor-to-motor variation set a floor on the band that no software removes; the coach shows that floor.
+- **Why it is open:** 1,107 teams registered for the 2026 American Rocketry Challenge. Its rules score what the altimeter displays and allow downloaded data for analysis. No analysis tool aimed at those teams was found.
+- **Effort:** M to L.
+- **Unlocked by:** Bench with sample files; real value from a team's second flight on.
+
+### Every flight is a static test: a shared motor data set
+- **Status:** planned.
+- **You see:** for a motor type: thrust curves, burn times, delivered impulse and, above all, real ejection delays, measured in flight by many fliers, by production lot. "This delay is printed as 5 s; 41 flights measured 4.1 to 6.3 s."
+- **Needs:** the motor dyno, a weighed lift-off mass per flight, and the motor's lot code typed in. A sharing path that keeps the viewer offline: the viewer writes one small file with no location, no time of day and no names, and the flier submits it to a public data set by hand.
+- **Honest?** Each entry carries its own uncertainty (mass, drag correction, sample rate), and entries without a weighed mass are marked. Ejection delay needs no mass at all: it is a time between two events, which is why it is the strongest part.
+- **Why it is open:** thrust from flight data is taught as a hand exercise against the public certification curves. One paper argues that ripples in some published static curves come from the test stand, because flight accelerometers do not show them. No published data set of measured delays was found.
+- **Effort:** M for the tool. The data set grows with its users.
+- **Unlocked by:** Flight 1 for the first entry.
+
+### Flight-test envelope for printed airframes
+- **Status:** planned; waits for the next board.
+- **You see:** a vibration spectrum against airspeed for each flight, with the fin and body modes tracked from flight to flight, the way a flight-test programme opens an envelope: "the fin mode drops and its damping falls above 80 m/s: do not fly faster on these fins."
+- **Needs:** acceleration captured at 1 kHz or more around boost and coast (the high-rate capture of the next board revision), and a tap test on the bench to find each mode first.
+- **Honest?** Not with today's 100 Hz log: it sees nothing above 50 Hz. With high-rate capture, mode frequencies are measured well; damping trends are harder and need several flights. One sensor in the nose sees fin motion only through the body.
+- **Why it matters:** the stiffness of a printed fin depends on material, print direction and temperature, and it is the least known number of a printed rocket.
+- **Effort:** L.
+- **Unlocked by:** Next board.
+
+### Sound as a ranging instrument
+- **Status:** to explore.
+- **You see:** a phone on the ground records the flight. The ejection charge is heard later than the log says it fired; the delay times the speed of sound is the distance to the rocket at that moment. Three phones give a position. The same recording gives ignition and burnout times from outside the rocket.
+- **Needs:** log time tied to world time (the GPS time pulse), phone recordings with known start times, the air temperature for the speed of sound.
+- **Honest?** To be found out. A clock error of 30 ms is about 10 m of range, and phone audio timestamps may be worse than that. Wind bends and shifts sound. A first study: clap tests at known distances with the phones that would be used.
+- **Why it is open:** no acoustic tracking tool for model rockets was found.
+- **Effort:** S for the study, M for the feature.
+- **Unlocked by:** Bench (clap tests), then Flight 1 + GPS.
+
+### The camera as a sensor
+- **Status:** parked. The onboard camera flown today does not give a usable horizon.
+- **You see:** the horizon and the sun in the onboard video become an absolute attitude reference. Gyro drift and the missing compass are corrected with no new sensor.
+- **Needs:** a camera whose view holds the horizon for most of the flight, its lens calibration, and video sync.
+- **Honest?** Only in frames where the horizon is visible and sharp. It is published work for spinning sounding rockets; no amateur tool that joins a video horizon with gyro data was found.
+- **Effort:** L.
+- **Unlocked by:** a different camera, then Flight 1 + video.
+
 ## What a next board revision would add
 
 These are the things that today's board cannot give, at any effort in software.
