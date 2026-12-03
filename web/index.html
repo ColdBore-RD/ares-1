@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- The browser refuses every request that does not go to this page's own address. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; style-src 'self'; script-src 'self'; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>ares-1 flight data viewer</title>
+<link rel="icon" href="img/cbrd-mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="#replay" aria-label="ares-1 flight data viewer">
+    <img src="img/cbrd-mark.svg" alt="" width="34" height="30">
+    <span class="brand-name">ARES-1</span>
+    <span class="brand-sub">flight data viewer</span>
+  </a>
+  <nav class="tabs" role="tablist" aria-label="Views">
+    <button role="tab" id="tab-live" data-view="live" aria-controls="view-live" aria-selected="false">Live</button>
+    <button role="tab" id="tab-replay" data-view="replay" aria-controls="view-replay" aria-selected="false">Replay</button>
+  </nav>
+  <div class="top-right">
+    <span id="vehicle-name" class="chip quiet"></span>
+    <span id="link-chip" class="chip s-off"><span class="icon">&#9675;</span><span class="text">Starting</span></span>
+  </div>
+</header>
+
+<main>
+<!-- ================= live ================= -->
+<section id="view-live" class="view" role="tabpanel" aria-labelledby="tab-live" hidden>
+  <div id="live-nohelper" class="card notice" hidden>
+    <h2>The live view needs the helper</h2>
+    <p>This page was opened as plain files, so it cannot reach a USB port. Replay works here.</p>
+    <p>For live data, start the helper in the project folder: <code>python -m ares</code></p>
+    <p>With no hardware: <code>python -m ares serve --demo</code></p>
+  </div>
+
+  <div id="live-main" class="view">
+    <div class="bar">
+      <span id="live-status" class="chip s-off"><span class="icon">&#9675;</span><span class="text">Not connected</span></span>
+      <span id="live-message" class="message"></span>
+      <span id="live-synthetic" class="badge synthetic" hidden>Simulated board: synthetic data</span>
+      <div class="bar-right">
+        <select id="live-board" aria-label="Board" hidden></select>
+        <button id="live-connect" class="primary">Connect</button>
+        <button id="live-record" aria-pressed="false">Record</button>
+        <button id="live-download">Download flight log</button>
+      </div>
+    </div>
+    <div id="live-notes" class="bar" hidden>
+      <span id="live-note" class="message"></span>
+      <div id="live-progress" class="progress" hidden><i></i></div>
+      <button id="live-open-saved" hidden>Open in replay</button>
+    </div>
+
+    <div class="tiles">
+      <div class="tile small"><div class="label">Sample rate</div><div class="value" id="lt-rate">&ndash;</div><div class="note">from the board clock</div></div>
+      <div class="tile small"><div class="label">Samples</div><div class="value" id="lt-samples">&ndash;</div><div class="note">since the port opened</div></div>
+      <div class="tile small"><div class="label">Sequence gaps</div><div class="value" id="lt-gaps">&ndash;</div><div class="note">samples lost on the way</div></div>
+      <div class="tile small"><div class="label">Bad lines</div><div class="value" id="lt-bad">&ndash;</div><div class="note">failed their checksum</div></div>
+      <div class="tile small"><div class="label">IMU</div><div class="value" id="lt-imu">&ndash;</div><div class="note" id="lt-sketch">&nbsp;</div></div>
+      <div class="tile small"><div class="label">IMU temperature</div><div class="value" id="lt-temp">&ndash;</div><div class="note">die temperature</div></div>
+    </div>
+
+    <div class="split">
+      <div class="left">
+        <div class="panel">
+          <div class="panel-head"><h2>Attitude</h2><span class="spacer"></span>
+            <span class="axes-key" id="live-axes-key"></span></div>
+          <div class="scene" id="live-scene">
+            <div class="scene-tag"><span id="live-trust" class="chip s-off"><span class="icon">&#9675;</span><span class="text">No data</span></span></div>
+            <div class="scene-overlay" id="live-stale" hidden></div>
+          </div>
+          <div class="scene-foot">
+            <button id="live-upright" title="Treat the present position of the board as nose up">Set upright</button>
+            <button id="live-upright-clear" hidden>Clear offset</button>
+            <span class="readout">Tilt from vertical <b id="live-tilt">&ndash;</b></span>
+            <p class="hint" id="live-hint">Tilt comes from gravity while the board is still. Heading is relative: the board has no compass, so rotation about the vertical drifts.</p>
+          </div>
+        </div>
+      </div>
+      <div class="plots" id="live-plots"></div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-head"><h2>Raw samples</h2><span class="hint">counts as sent, sensor axes</span><span class="spacer"></span>
+        <button id="live-console-pause" aria-pressed="false">Pause</button></div>
+      <pre id="live-console" class="console" tabindex="0" aria-label="Raw samples"></pre>
+    </div>
+  </div>
+</section>
+
+<!-- ================= replay ================= -->
+<section id="view-replay" class="view" role="tabpanel" aria-labelledby="tab-replay" hidden>
+  <div class="bar">
+    <button id="rp-open" class="primary">Open a log file</button>
+    <input type="file" id="rp-file" accept=".bin,.csv" hidden>
+    <button id="rp-demo">Open the demo flight</button>
+    <select id="rp-saved" aria-label="Files saved by the helper" hidden></select>
+    <span id="rp-name" class="file-name"></span>
+    <span id="rp-synthetic" class="badge synthetic" hidden>Synthetic data</span>
+    <span id="rp-kind" class="badge" hidden></span>
+  </div>
+  <div id="rp-error" class="card notice" hidden></div>
+  <div id="rp-empty" class="card notice">
+    <h2>Replay a flight</h2>
+    <p>Open a <code>.bin</code> flight log or its <code>.csv</code>, or drop the file on this page. The file stays on this computer.</p>
+    <p>No log yet? The demo flight is synthetic: it shows what a flight looks like, with a restart and a hole in the data.</p>
+  </div>
+
+  <div id="rp-main" class="view" hidden>
+    <div class="tiles" id="rp-tiles"></div>
+    <div class="split">
+      <div class="left">
+        <div class="panel">
+          <div class="panel-head"><h2>Attitude</h2><span class="spacer"></span>
+            <span class="axes-key" id="rp-axes-key"></span></div>
+          <div class="scene" id="rp-scene">
+            <div class="scene-tag"><span id="rp-trust" class="chip s-off"><span class="icon">&#9675;</span><span class="text">&ndash;</span></span></div>
+          </div>
+          <div class="scene-foot">
+            <span class="readout">Tilt from vertical <b id="rp-tilt">&ndash;</b></span>
+            <p class="hint">From launch the attitude is gyro only: its error grows with time. Heading is relative. A ghost outline means the attitude is not known.</p>
+          </div>
+        </div>
+        <div class="panel">
+          <div class="panel-head"><h2>Events and data issues</h2></div>
+          <ul class="list" id="rp-list"></ul>
+        </div>
+      </div>
+      <div class="plots">
+        <div class="bar">
+          <span class="seg" role="group" aria-label="Time range shown">
+            <button id="rp-zoom-all" aria-pressed="false">Whole log</button>
+            <button id="rp-zoom-flight" aria-pressed="false">Flight</button>
+            <button id="rp-zoom-ascent" aria-pressed="false">Ascent</button>
+          </span>
+          <span class="hint">Drag on a plot to move the time cursor. Shift + wheel zooms. Space plays; the arrow keys step one sample.</span>
+        </div>
+        <div class="plots" id="rp-plots"></div>
+      </div>
+    </div>
+
+    <div class="transport" role="group" aria-label="Playback">
+      <button id="rp-play" class="primary" aria-label="Play">Play</button>
+      <select id="rp-speed" aria-label="Playback speed">
+        <option value="0.1">0.1&times;</option><option value="0.25">0.25&times;</option><option value="0.5">0.5&times;</option>
+        <option value="1" selected>1&times;</option><option value="2">2&times;</option><option value="5">5&times;</option><option value="10">10&times;</option>
+      </select>
+      <span class="now" id="rp-now">&ndash;</span>
+      <span class="chip state" id="rp-state">&ndash;</span>
+      <input type="range" id="rp-scrub" min="0" max="1" step="0.01" value="0" aria-label="Time in the log">
+    </div>
+
+    <details class="panel" id="rp-table-box">
+      <summary>Samples at the cursor (table)</summary>
+      <div class="table-wrap"><table id="rp-table"></table></div>
+    </details>
+  </div>
+</section>
+</main>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

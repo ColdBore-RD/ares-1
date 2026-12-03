@@ -205,6 +205,7 @@ class Session(threading.Thread):
                 self._stop_evt.wait(0.3)
             finally:
                 self._close_recording()
+                self.rate_hz = self.imu = None      # values of a closed port are not current
                 try:
                     port.close()
                 except Exception:

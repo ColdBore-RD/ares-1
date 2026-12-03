@@ -56,7 +56,7 @@ export function analyze(track) {
   const out = {
     alt: new Float32Array(n).fill(NaN), altSmooth: null, vspeed: null, accMag: new Float32Array(n),
     events: [], bands: [], tLaunch: null, apogee: null, peakBoost: null, peakAny: null, maxSpeed: null,
-    padPressure: NaN, descentRate: null, duration: n ? track.t[n - 1] - track.t[0] : 0, hasBaro: false,
+    padPressure: NaN, descentRate: null, touchdown: null, duration: n ? track.t[n - 1] - track.t[0] : 0, hasBaro: false,
   };
   if (!n) return out;
 
@@ -111,7 +111,20 @@ export function analyze(track) {
     out.apogee = { t: track.t[best], alt: fit.value[best], index: best };
     out.events.push({ key: 'apogee', t: track.t[best], label: 'Apogee' });
   }
-  if (iLanded >= 0) out.events.push({ key: 'landed', t: track.t[iLanded], label: 'Landed' });
+  // touchdown: the first moment after apogee when the rocket is near pad level and no longer
+  // sinking. The logged LANDED state comes some seconds later, after the computer has seen
+  // no movement for a while.
+  if (out.apogee) {
+    const low = Math.max(3, 0.02 * out.apogee.alt);
+    for (let i = out.apogee.index; i < n; i++) {
+      if (fit.value[i] < low && Math.abs(fit.slope[i]) < 1.0) {
+        out.touchdown = { t: track.t[i], index: i };
+        out.events.push({ key: 'touchdown', t: track.t[i], label: 'Touchdown' });
+        break;
+      }
+    }
+  }
+  if (iLanded >= 0) out.events.push({ key: 'landed', t: track.t[iLanded], label: 'Landing detected' });
   for (const issue of track.issues) {
     if (issue.kind === 'restart') out.events.push({ key: 'restart', t: issue.t, label: 'Restart' });
   }

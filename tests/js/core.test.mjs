@@ -165,7 +165,7 @@ test('analysis: events and apogee match the source within the added noise', () =
     const ev = truth.events_s_from_power_on;
     const keys = an.events.map((e) => e.key);
     const order = truth === demoTruth
-      ? ['launch', 'burnout', 'apogee', 'restart', 'landed'] : ['launch', 'burnout', 'apogee', 'restart'];
+      ? ['launch', 'burnout', 'apogee', 'restart', 'touchdown', 'landed'] : ['launch', 'burnout', 'apogee', 'restart'];
     assert.deepEqual(keys, order);
     // apogee height: the baro noise is 0.26 m per sample; the smoothed peak must be within 1 m
     assert.ok(Math.abs(an.apogee.alt - truth.apogee_m) < 1.0, `apogee ${an.apogee.alt} vs ${truth.apogee_m}`);
@@ -180,6 +180,9 @@ test('analysis: events and apogee match the source within the added noise', () =
   }
   const an = analyze(buildTrack(decodeLog(demo), vehicle));
   assert.ok(Math.abs(an.descentRate - 4.9) < 0.5, `descent rate ${an.descentRate}`);
+  // touchdown from pressure: within 1 s of the source (time after the restart is approximate)
+  assert.ok(Math.abs(an.touchdown.t - demoTruth.events_s_from_power_on.landing) < 1.0, `touchdown ${an.touchdown.t}`);
+  assert.ok(an.events.find((e) => e.key === 'landed').t > an.touchdown.t);
 });
 
 test('analysis: vertical speed uses one side of a break and is absent at 1 Hz', () => {
