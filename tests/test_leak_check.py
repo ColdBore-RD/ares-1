@@ -1,5 +1,7 @@
 """The leak check must catch planted samples. Samples are built at run time from pieces,
 so that this file itself stays clean."""
+import contextlib
+import io
 import pathlib
 import sys
 import tempfile
@@ -97,8 +99,10 @@ class CommandLine(unittest.TestCase):
             clean.write_text("nothing to see\n", "utf-8")
             dirty = pathlib.Path(tmp) / "dirty.txt"
             dirty.write_text(J(["see ", "/ho", "me/", "someone\n"]), "utf-8")
-            self.assertEqual(leak_check.main([str(clean)]), 0)
-            self.assertEqual(leak_check.main([str(dirty)]), 1)
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(leak_check.main([str(clean)]), 0)
+                self.assertEqual(leak_check.main([str(dirty)]), 1)
+            self.assertIn("[home path]", out.getvalue())
 
 
 if __name__ == "__main__":

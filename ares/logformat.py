@@ -1,0 +1,129 @@
+"""Flight log file format: fixed 32-byte records, little-endian. Specification: docs/log-format.md.
+
+A file is a sequence of 32-byte records. Bytes 28-29 hold the record type and bytes 30-31
+a CRC-16 over bytes 0-29. The data record is the layout the flight computer logs at 100 Hz.
+"""
+import struct
+
+from .crc import crc16
+
+RECORD_SIZE = 32
+MAGIC = b"ARES"
+FORMAT_VERSION = 1
+
+REC_DATA, REC_HEADER, REC_GPS, REC_BOOT = 0, 1, 2, 3
+TYPE_NAMES = {REC_DATA: "data", REC_HEADER: "header", REC_GPS: "gps", REC_BOOT: "boot"}
+
+STATES = ["PAD", "BOOST", "COAST", "DESCENT", "LANDED"]
+FLAG_RESET, FLAG_GPS_FIX, FLAG_LOW_BATT, FLAG_IMU_FAULT = 0x01, 0x02, 0x04, 0x08
+
+AXES_SENSOR, AXES_ROCKET = 0, 1
+NOT_IN_FLIGHT = 0xFFFFFFFF
+
+_DATA = struct.Struct("<IBBhhhhhhIhHHHH")
+_HEAD0 = struct.Struct("<4sBBBBBBHHHIHBBBBBBHH")
+_HEAD1 = struct.Struct("<4sBBBBhhhhhhIhHHH")
+_GPS = struct.Struct("<IiiiBBHHHHHHH")
+_BOOT = struct.Struct("<IBBHII12xHH")
+for _s in (_DATA, _HEAD0, _HEAD1, _GPS, _BOOT):
+    assert _s.size == RECORD_SIZE
+
+
+def _seal(body):
+    """Put the CRC into the last two bytes of a 32-byte record."""
+    return body[:30] + struct.pack("<H", crc16(body[:30]))
+
+
+def pack_data(t_ms, state, flags, accel, gyro, pressure_pa, temp_c_x100, vbat_mv, seq):
+    return _seal(_DATA.pack(t_ms & 0xFFFFFFFF, state, flags, *accel, *gyro, pressure_pa,
+                            temp_c_x100, vbat_mv, seq & 0xFFFF, REC_DATA, 0))
+
+
+def pack_header(h):
+    """The two header records from a dict (see DEFAULT_HEADER for the keys)."""
+    h = {**DEFAULT_HEADER, **h}
+    fw = h["fw"]
+    part0 = _HEAD0.pack(MAGIC, FORMAT_VERSION, 0, 2, fw[0], fw[1], fw[2], h["flight_id"],
+                        h["imu_odr_hz"], h["accel_ug_per_lsb"], h["gyro_udps_per_lsb"],
+                        h["log_rate_hz"], h["slow_rate_hz"], h["axes_frame"], h["baro_osr_p"],
+                        h["baro_iir"], h["baro_rate_hz"], 0, REC_HEADER, 0)
+    part1 = _HEAD1.pack(MAGIC, FORMAT_VERSION, 1, 2, 0, *h["accel_offset"], *h["gyro_offset"],
+                        h["pad_pressure_pa"], h["pad_temp_c_x100"], 0, REC_HEADER, 0)
+    return _seal(part0) + _seal(part1)
+
+
+DEFAULT_HEADER = {
+    "fw": (0, 0, 0), "flight_id": 0, "imu_odr_hz": 104, "accel_ug_per_lsb": 976,
+    "gyro_udps_per_lsb": 70000, "log_rate_hz": 100, "slow_rate_hz": 1, "axes_frame": AXES_SENSOR,
+    "baro_osr_p": 16, "baro_iir": 16, "baro_rate_hz": 50, "accel_offset": (0, 0, 0),
+    "gyro_offset": (0, 0, 0), "pad_pressure_pa": 0, "pad_temp_c_x100": 0,
+}
+
+
+def pack_gps(t_ms, lat_e7, lon_e7, alt_cm, sats, fix, hdop_x100, speed_cm_s, course_cdeg, seq):
+    return _seal(_GPS.pack(t_ms & 0xFFFFFFFF, lat_e7, lon_e7, alt_cm, sats, fix, hdop_x100,
+                           speed_cm_s, course_cdeg, seq & 0xFFFF, 0, REC_GPS, 0))
+
+
+def pack_boot(t_ms, reset_reason, resumed_state, boot_count, since_launch_ms=NOT_IN_FLIGHT,
+              pad_pressure_pa=0):
+    return _seal(_BOOT.pack(t_ms & 0xFFFFFFFF, reset_reason, resumed_state, boot_count,
+                            since_launch_ms, pad_pressure_pa, REC_BOOT, 0))
+
+
+def unpack(rec, offset=0):
+    """One 32-byte record as a dict. A record that fails its CRC, or has an unknown type or a
+    bad header, comes back as {"type": "corrupt"}: its fields are never used."""
+    if crc16(rec[:30]) != struct.unpack_from("<H", rec, 30)[0]:
+        return {"type": "corrupt", "offset": offset, "why": "crc"}
+    kind = struct.unpack_from("<H", rec, 28)[0]
+    if kind == REC_DATA:
+        f = _DATA.unpack(rec)
+        return {"type": "data", "offset": offset, "t_ms": f[0], "state": f[1], "flags": f[2],
+                "accel": f[3:6], "gyro": f[6:9], "pressure_pa": f[9], "temp_c_x100": f[10],
+                "vbat_mv": f[11], "seq": f[12]}
+    if kind == REC_GPS:
+        f = _GPS.unpack(rec)
+        return {"type": "gps", "offset": offset, "t_ms": f[0], "lat_e7": f[1], "lon_e7": f[2],
+                "alt_cm": f[3], "sats": f[4], "fix": f[5], "hdop_x100": f[6], "speed_cm_s": f[7],
+                "course_cdeg": f[8], "seq": f[9]}
+    if kind == REC_BOOT:
+        f = _BOOT.unpack(rec)
+        return {"type": "boot", "offset": offset, "t_ms": f[0], "reset_reason": f[1],
+                "resumed_state": f[2], "boot_count": f[3], "since_launch_ms": f[4],
+                "pad_pressure_pa": f[5]}
+    if kind == REC_HEADER:
+        if rec[:4] != MAGIC:
+            return {"type": "corrupt", "offset": offset, "why": "magic"}
+        version, part = rec[4], rec[5]
+        if version != FORMAT_VERSION:
+            return {"type": "corrupt", "offset": offset, "why": "version %d" % version}
+        if part == 0:
+            f = _HEAD0.unpack(rec)
+            return {"type": "header", "offset": offset, "part": 0, "format_version": f[1],
+                    "fw": (f[4], f[5], f[6]), "flight_id": f[7], "imu_odr_hz": f[8],
+                    "accel_ug_per_lsb": f[9], "gyro_udps_per_lsb": f[10], "log_rate_hz": f[11],
+                    "slow_rate_hz": f[12], "axes_frame": f[13], "baro_osr_p": f[14],
+                    "baro_iir": f[15], "baro_rate_hz": f[16]}
+        if part == 1:
+            f = _HEAD1.unpack(rec)
+            return {"type": "header", "offset": offset, "part": 1, "accel_offset": f[5:8],
+                    "gyro_offset": f[8:11], "pad_pressure_pa": f[11], "pad_temp_c_x100": f[12]}
+        return {"type": "corrupt", "offset": offset, "why": "header part %d" % part}
+    return {"type": "corrupt", "offset": offset, "why": "type %d" % kind}
+
+
+def decode(data):
+    """Decode a whole file. Returns {"header": dict, "records": [...], "truncated": n}.
+
+    Every 32-byte slot gives one record, in file order. A slot that fails its check stays in
+    the list as a corrupt record, so a reader can show where data is missing.
+    "truncated" is the number of bytes left over after the last whole record."""
+    records, header = [], {}
+    whole = len(data) - len(data) % RECORD_SIZE
+    for offset in range(0, whole, RECORD_SIZE):
+        rec = unpack(data[offset:offset + RECORD_SIZE], offset)
+        records.append(rec)
+        if rec["type"] == "header":
+            header.update({k: v for k, v in rec.items() if k not in ("type", "offset", "part")})
+    return {"header": header, "records": records, "truncated": len(data) - whole}

@@ -1,0 +1,50 @@
+{
+  "id": "peregrine-1",
+  "name": "Peregrine-1",
+  "board": "Kestrel v1",
+  "notes": "3D-printed model rocket. The flight computer sits in the nose cone.",
+  "imu": {
+    "part": "LSM6DSO32",
+    "accel_g_per_lsb": 0.000976,
+    "gyro_dps_per_lsb": 0.07,
+    "accel_full_scale_g": 32,
+    "gyro_full_scale_dps": 2000,
+    "temp_lsb_per_c": 256,
+    "temp_offset_c": 25,
+    "sensor_to_rocket": [
+      [-1, 0, 0],
+      [0, 0, 1],
+      [0, 1, 0]
+    ]
+  },
+  "axes": {
+    "x": "completes the right-handed set",
+    "y": "out of the component side of the board",
+    "z": "along the rocket, toward the nose"
+  },
+  "airframe": {
+    "nose_shape": "ogive",
+    "nose_length_mm": 125,
+    "body_length_mm": 380,
+    "diameter_mm": 41.5,
+    "fins": {
+      "count": 3,
+      "root_mm": 60,
+      "tip_mm": 30,
+      "span_mm": 50,
+      "sweep_mm": 30,
+      "thickness_mm": 3
+    },
+    "pods": [
+      {
+        "name": "camera",
+        "angle_deg": 180,
+        "station_mm": 230,
+        "length_mm": 90,
+        "width_mm": 30,
+        "height_mm": 26,
+        "approximate": true
+      }
+    ]
+  }
+}

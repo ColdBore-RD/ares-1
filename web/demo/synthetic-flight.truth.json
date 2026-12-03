@@ -1,0 +1,72 @@
+{
+ "synthetic": true,
+ "note": "Made-up flight from the ares-1 generator. Not a measurement of a real rocket.",
+ "events_s_from_power_on": {
+  "ignition": 20.0,
+  "burnout": 22.451,
+  "apogee": 28.223,
+  "ejection": 29.45,
+  "landing": 88.45
+ },
+ "events_s_from_ignition": {
+  "burnout": 2.451,
+  "apogee": 8.223,
+  "ejection": 9.45,
+  "landing": 68.45
+ },
+ "apogee_m": 291.37,
+ "max_speed_m_s": 72.93,
+ "peak_boost_accel_g": 11.17,
+ "logged_state_changes": [
+  {
+   "t_s": 20.1,
+   "state": "BOOST"
+  },
+  {
+   "t_s": 22.47,
+   "state": "COAST"
+  },
+  {
+   "t_s": 28.92,
+   "state": "DESCENT"
+  },
+  {
+   "t_s": 93.36,
+   "state": "LANDED"
+  }
+ ],
+ "restart": {
+  "cut_s": 29.47,
+  "first_record_s": 29.85
+ },
+ "stall": {
+  "from_s": 35.45,
+  "to_s": 35.52
+ },
+ "corrupt_offsets": [
+  34336
+ ],
+ "records": {
+  "data": 12207,
+  "gps": 181,
+  "boot": 1,
+  "corrupt": 1
+ },
+ "noise": {
+  "baro_pa": 3.0,
+  "baro_m": 0.26,
+  "accel_g": 0.004,
+  "gyro_dps": 0.05
+ },
+ "gyro_bias_dps_rocket_axes": [
+  0.42,
+  -0.27,
+  0.16
+ ],
+ "pad_pressure_pa": 99200.0,
+ "bytes": 396544,
+ "sha256": "4ee6ab03dd68ea266bb42e85875c252a951f8a57add46b646b1c3e446751e4d8",
+ "profile": "demo",
+ "seed": 1,
+ "source": "built-in simulation"
+}
