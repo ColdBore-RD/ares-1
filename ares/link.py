@@ -250,7 +250,10 @@ class Session(threading.Thread):
                     self._set("downloading", "Downloading the flight log.")
                 elif since > SILENT_AFTER_S:
                     self.rate_hz = None
-                    self._set("silent", "Connected, but the board sends no valid samples.")
+                    if self.info and "odr" not in self.info:   # a sketch with no IMU stream
+                        self._set("silent", "Connected. This firmware sends no live samples.")
+                    else:
+                        self._set("silent", "Connected, but the board sends no valid samples.")
                 else:
                     self._set("streaming", "Live.")
 
