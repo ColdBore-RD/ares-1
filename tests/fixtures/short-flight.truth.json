@@ -1,0 +1,142 @@
+{
+ "synthetic": true,
+ "note": "Made-up flight from the ares-1 generator. Not a measurement of a real rocket.",
+ "events_s_from_power_on": {
+  "ignition": 3.0,
+  "burnout": 4.0,
+  "apogee": 6.819,
+  "ejection": 7.2,
+  "landing": 20.846
+ },
+ "events_s_from_ignition": {
+  "burnout": 1.0,
+  "apogee": 3.819,
+  "ejection": 4.2,
+  "landing": 17.846
+ },
+ "apogee_m": 58.89,
+ "max_speed_m_s": 29.75,
+ "peak_boost_accel_g": 10.92,
+ "logged_state_changes": [
+  {
+   "t_s": 3.07,
+   "state": "BOOST"
+  },
+  {
+   "t_s": 4.04,
+   "state": "COAST"
+  },
+  {
+   "t_s": 8.0,
+   "state": "DESCENT"
+  }
+ ],
+ "restart": {
+  "cut_s": 7.22,
+  "first_record_s": 7.6
+ },
+ "stall": {
+  "from_s": 13.2,
+  "to_s": 13.27
+ },
+ "corrupt_offsets": [
+  16640
+ ],
+ "records": {
+  "data": 1300,
+  "gps": 13,
+  "boot": 1,
+  "corrupt": 1
+ },
+ "noise": {
+  "baro_pa": 3.0,
+  "baro_m": 0.26,
+  "accel_g": 0.004,
+  "gyro_dps": 0.05
+ },
+ "gyro_bias_dps_rocket_axes": [
+  0.42,
+  -0.27,
+  0.16
+ ],
+ "attitude_checks": [
+  {
+   "t_s": 3.01,
+   "nose": [
+    0.026,
+    0.0,
+    1.0
+   ]
+  },
+  {
+   "t_s": 3.51,
+   "nose": [
+    -0.119,
+    -0.01,
+    0.993
+   ]
+  },
+  {
+   "t_s": 4.01,
+   "nose": [
+    -0.11,
+    0.015,
+    0.994
+   ]
+  },
+  {
+   "t_s": 4.51,
+   "nose": [
+    -0.142,
+    -0.012,
+    0.99
+   ]
+  },
+  {
+   "t_s": 5.01,
+   "nose": [
+    -0.182,
+    0.006,
+    0.983
+   ]
+  },
+  {
+   "t_s": 5.51,
+   "nose": [
+    -0.23,
+    -0.001,
+    0.973
+   ]
+  },
+  {
+   "t_s": 6.01,
+   "nose": [
+    -0.352,
+    -0.001,
+    0.936
+   ]
+  },
+  {
+   "t_s": 6.51,
+   "nose": [
+    -0.637,
+    0.002,
+    0.771
+   ]
+  },
+  {
+   "t_s": 7.01,
+   "nose": [
+    -0.98,
+    -0.001,
+    -0.201
+   ]
+  }
+ ],
+ "pad_pressure_pa": 99200.0,
+ "bytes": 42144,
+ "sha256": "fca0dcbf39155a55b37c94fcc397d1d9123d437b64d540d2d69aba07e20d575a",
+ "profile": "short",
+ "seed": 1,
+ "source": "built-in simulation"
+}

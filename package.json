@@ -1,0 +1,11 @@
+{
+  "name": "ares-1",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "description": "Flight data viewer for model rockets. The page needs no build step; npm is used only to run the tests.",
+  "scripts": {
+    "test": "node --test \"tests/js/*.test.mjs\""
+  }
+}

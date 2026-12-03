@@ -1,0 +1,194 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
+import { crc16, crc32 } from '../../web/js/crc.js';
+import { decodeLog, RECORD_SIZE } from '../../web/js/logformat.js';
+import { parseCsv } from '../../web/js/csv.js';
+import { Vehicle, G0, DEG } from '../../web/js/vehicle.js';
+import { buildTrack, indexAt } from '../../web/js/track.js';
+import { analyze } from '../../web/js/analysis.js';
+
+const file = (rel) => fileURLToPath(new URL('../../' + rel, import.meta.url));
+const bytes = (rel) => new Uint8Array(readFileSync(file(rel)));
+const json = (rel) => JSON.parse(readFileSync(file(rel), 'utf8'));
+const vehicle = new Vehicle(json('web/vehicles/peregrine-1.json'));
+const enc = (s) => new TextEncoder().encode(s);
+
+const short = bytes('tests/fixtures/short-flight.bin');
+const shortTruth = json('tests/fixtures/short-flight.truth.json');
+const demo = bytes('web/demo/synthetic-flight.bin');
+const demoTruth = json('web/demo/synthetic-flight.truth.json');
+
+/** Recompute the CRC of the record at byte offset o (to build damaged-but-valid files). */
+function reseal(buf, o) {
+  const c = crc16(buf, o, o + 30);
+  buf[o + 30] = c & 0xff;
+  buf[o + 31] = c >> 8;
+}
+
+test('checksums give the published check values', () => {
+  assert.equal(crc16(enc('123456789')), 0x29b1);
+  assert.equal(crc32(enc('123456789')), 0xcbf43926);
+});
+
+test('axis mapping: the same cases as the firmware host test', () => {
+  const want = [[-1, 0, 0], [0, 0, 1], [0, 1, 0]];
+  const unit = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+  for (let s = 0; s < 3; s++) {
+    const r = vehicle.toRocket(unit[s]);
+    for (let k = 0; k < 3; k++) assert.equal(r[k], want[k][s]);
+  }
+  assert.deepEqual(vehicle.toRocket([0, 1, 0]), [0, 0, 1]); // +1 g on sensor Y is rocket Z
+  assert.deepEqual(vehicle.toRocket([0, 0, 1]), [0, 1, 0]); // +1 g on sensor Z is rocket Y
+  assert.deepEqual(vehicle.toSensor(vehicle.toRocket([0.25, -3.5, 12])), [0.25, -3.5, 12]);
+  assert.deepEqual(vehicle.toRocket([-32768, 1024, -7]), [32768, -7, 1024]);
+  assert.throws(() => new Vehicle({ id: 'x', imu: { sensor_to_rocket: [[1, 0, 0], [0, 0, 1], [0, 1, 0]] } }));
+});
+
+test('decoder: record counts match what the generator wrote', () => {
+  for (const [buf, truth] of [[short, shortTruth], [demo, demoTruth]]) {
+    const log = decodeLog(buf);
+    const count = (type) => log.records.filter((r) => r.type === type).length;
+    assert.equal(count('data'), truth.records.data);
+    assert.equal(count('gps'), truth.records.gps);
+    assert.equal(count('boot'), truth.records.boot);
+    assert.equal(count('header'), 2);
+    assert.deepEqual(log.records.filter((r) => r.type === 'corrupt').map((r) => r.offset), truth.corrupt_offsets);
+    assert.equal(log.truncated, 0);
+    assert.equal(log.header.accel_ug_per_lsb, 976);
+    assert.equal(log.header.gyro_udps_per_lsb, 70000);
+  }
+});
+
+test('decoder: a .bin and its .csv give the same flight', () => {
+  const a = buildTrack(decodeLog(short), vehicle);
+  const b = buildTrack(parseCsv(readFileSync(file('tests/fixtures/short-flight.csv'), 'utf8')), vehicle);
+  assert.equal(a.n, b.n);
+  for (const key of ['t', 'seg', 'seq', 'state', 'flags', 'rawA', 'rawG', 'acc', 'gyr', 'pressure', 'temp', 'vbat', 'brk']) {
+    assert.deepEqual(Array.from(a[key]), Array.from(b[key]), key);
+  }
+  assert.deepEqual(a.issues.map((i) => i.kind), b.issues.map((i) => i.kind));
+  assert.equal(a.gps.length, b.gps.length);
+  assert.throws(() => parseCsv('a,b,c\n1,2,3\n'), /not an ares-1/);
+});
+
+test('track: SI units and rocket axes on the pad', () => {
+  const tr = buildTrack(decodeLog(short), vehicle);
+  // upright on the pad: 1 g along the nose axis, gyro near zero after the header offset
+  assert.ok(Math.abs(tr.acc[2] / G0 - 1) < 0.02);
+  assert.ok(Math.hypot(tr.acc[0], tr.acc[1]) / G0 < 0.08);
+  assert.ok(Math.hypot(tr.gyr[0], tr.gyr[1], tr.gyr[2]) / DEG < 0.5);
+  // the raw counts are kept as logged: sensor Y carries the nose axis
+  assert.ok(Math.abs(tr.rawA[1] * 0.000976 - 1) < 0.02);
+  assert.equal(tr.brk[0], 1);
+});
+
+test('track: restart, torn record and stall are visible, never bridged', () => {
+  const tr = buildTrack(decodeLog(demo), vehicle);
+  const kinds = tr.issues.map((i) => i.kind);
+  assert.deepEqual(kinds.filter((k) => ['crc', 'restart', 'gap'].includes(k)).sort(), ['crc', 'gap', 'restart']);
+  assert.equal(tr.segments.length, 2);
+  assert.equal(tr.segments[1].timeApproximate, true);
+  const restart = tr.issues.find((i) => i.kind === 'restart');
+  assert.ok(Math.abs(restart.t - demoTruth.restart.cut_s) < 0.05);
+  // time after the restart is approximate: never earlier than the last record before it,
+  // and within about a second of the truth
+  assert.ok(restart.t2 > restart.t);
+  assert.ok(Math.abs(restart.t2 - demoTruth.restart.first_record_s) < 1.0);
+  const first = tr.segments[1].start;
+  assert.equal(tr.brk[first], 1);
+  const gap = tr.issues.find((i) => i.kind === 'gap');
+  const shift = restart.t2 - demoTruth.restart.first_record_s; // the stall is after the restart
+  assert.ok(Math.abs(gap.t - shift - demoTruth.stall.from_s) < 0.03);
+  assert.equal(tr.brk[indexAt(tr, gap.t2)], 1);
+  // time never runs backward on the track
+  for (let i = 1; i < tr.n; i++) assert.ok(tr.t[i] > tr.t[i - 1], `sample ${i}`);
+});
+
+test('track: duplicated and missing records', () => {
+  const o = 40 * RECORD_SIZE;
+  const dup = new Uint8Array(short.length + RECORD_SIZE);
+  dup.set(short.subarray(0, o + RECORD_SIZE));
+  dup.set(short.subarray(o), o + RECORD_SIZE);
+  const base = buildTrack(decodeLog(short), vehicle);
+  const a = buildTrack(decodeLog(dup), vehicle);
+  assert.equal(a.n, base.n);
+  assert.equal(a.issues.filter((i) => i.kind === 'duplicate').length, 1);
+
+  const cut = new Uint8Array(short.length - 3 * RECORD_SIZE);
+  cut.set(short.subarray(0, o));
+  cut.set(short.subarray(o + 3 * RECORD_SIZE), o);
+  const b = buildTrack(decodeLog(cut), vehicle);
+  const missing = b.issues.filter((i) => i.kind === 'seq-gap');
+  assert.equal(missing.length, 1);
+  assert.match(missing[0].detail, /^3 records missing/);
+  assert.equal(b.brk[indexAt(b, missing[0].t2)], 1);
+});
+
+test('track: truncated file and damaged bytes', () => {
+  const tr = buildTrack(decodeLog(short.subarray(0, short.length - 11)), vehicle);
+  assert.equal(tr.issues.filter((i) => i.kind === 'truncated').length, 1);
+  const bad = short.slice();
+  for (const rec of [50, 51, 52, 300]) bad[rec * RECORD_SIZE + 7] ^= 0x40;
+  const t2 = buildTrack(decodeLog(bad), vehicle);
+  assert.equal(t2.issues.filter((i) => i.kind === 'crc').length, 5); // 4 damaged + the torn one
+  assert.equal(buildTrack(decodeLog(new Uint8Array(0)), vehicle).n, 0);
+  assert.equal(buildTrack(decodeLog(short.subarray(0, 64)), vehicle).n, 0); // header only
+});
+
+test('track: an IMU that returns zeros is a fault, not data', () => {
+  const buf = short.slice();
+  const o = 60 * RECORD_SIZE;
+  buf.fill(0, o + 6, o + 18); // six axes of exact zeros, as an unpowered sensor returns
+  reseal(buf, o);
+  const tr = buildTrack(decodeLog(buf), vehicle);
+  assert.equal(tr.issues.filter((i) => i.kind === 'imu-fault').length, 1);
+  assert.equal(Array.from(tr.bad).reduce((a, b) => a + b, 0), 1);
+  assert.ok(Number.isNaN(analyze(tr).accMag[Array.from(tr.bad).indexOf(1)]));
+});
+
+test('track: a restart without a boot record is still a restart', () => {
+  const log = decodeLog(short);
+  log.records = log.records.filter((r) => r.type !== 'boot');
+  const tr = buildTrack(log, vehicle);
+  assert.equal(tr.segments.length, 2);
+  assert.match(tr.issues.find((i) => i.kind === 'restart').detail, /without a boot record/);
+});
+
+test('analysis: events and apogee match the source within the added noise', () => {
+  for (const truth of [shortTruth, demoTruth]) {
+    const tr = buildTrack(decodeLog(truth === demoTruth ? demo : short), vehicle);
+    const an = analyze(tr);
+    const ev = truth.events_s_from_power_on;
+    const keys = an.events.map((e) => e.key);
+    const order = truth === demoTruth
+      ? ['launch', 'burnout', 'apogee', 'restart', 'landed'] : ['launch', 'burnout', 'apogee', 'restart'];
+    assert.deepEqual(keys, order);
+    // apogee height: the baro noise is 0.26 m per sample; the smoothed peak must be within 1 m
+    assert.ok(Math.abs(an.apogee.alt - truth.apogee_m) < 1.0, `apogee ${an.apogee.alt} vs ${truth.apogee_m}`);
+    assert.ok(Math.abs(an.apogee.t - ev.apogee) < 0.6);
+    // launch is detected a few samples after ignition; burnout within 0.1 s
+    assert.ok(an.tLaunch - ev.ignition > 0 && an.tLaunch - ev.ignition < 0.25);
+    assert.ok(Math.abs(an.events.find((e) => e.key === 'burnout').t - ev.burnout) < 0.1);
+    assert.ok(Math.abs(an.peakBoost.g - truth.peak_boost_accel_g) < 1.5);
+    assert.ok(Math.abs(an.maxSpeed.v - truth.max_speed_m_s) < 3);
+    assert.deepEqual(an.bands.map((b) => b.state).slice(0, 4), ['PAD', 'BOOST', 'COAST', 'DESCENT']);
+    assert.ok(Math.abs(an.padPressure - truth.pad_pressure_pa) < 5);
+  }
+  const an = analyze(buildTrack(decodeLog(demo), vehicle));
+  assert.ok(Math.abs(an.descentRate - 4.9) < 0.5, `descent rate ${an.descentRate}`);
+});
+
+test('analysis: vertical speed uses one side of a break and is absent at 1 Hz', () => {
+  const tr = buildTrack(decodeLog(demo), vehicle);
+  const an = analyze(tr);
+  // just after the restart the fit uses only samples after it, and agrees with its neighbours
+  const first = tr.segments[1].start;
+  assert.ok(Math.abs(an.vspeed[first] - an.vspeed[first + 10]) < 4);
+  assert.ok(an.vspeed[first] < 0 && an.vspeed[first] > -40);
+  // in the 1 Hz parts there are too few samples for a slope: none is invented
+  assert.ok(Number.isNaN(an.vspeed[2]));
+  assert.ok(Number.isNaN(an.vspeed[tr.n - 5]));
+});

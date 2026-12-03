@@ -497,6 +497,9 @@ def write_log(samples, ev, p, rng, veh):
         "noise": {"baro_pa": p["baro_noise_pa"], "baro_m": round(p["baro_noise_pa"] / 11.7, 2),
                   "accel_g": p["accel_noise_g"], "gyro_dps": p["gyro_noise_dps"]},
         "gyro_bias_dps_rocket_axes": list(bias),
+        # where the nose truly points (world axes, Z up) every half second of the ascent
+        "attitude_checks": [{"t_s": round(s["t"], 2), "nose": [round(c, 3) for c in q_rot(s["q"], (0.0, 0.0, 1.0))]}
+                            for s in samples[::50] if ign <= s["t"] < ev.get("ejection", 0.0)],
         "pad_pressure_pa": P0_PAD,
         "bytes": len(out),
         "sha256": hashlib.sha256(bytes(out)).hexdigest(),

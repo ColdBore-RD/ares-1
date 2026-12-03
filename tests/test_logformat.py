@@ -113,9 +113,9 @@ class Csv(unittest.TestCase):
         # y = sensor z, z = sensor y
         self.assertEqual((first[col["ax_raw"]], first[col["ay_raw"]], first[col["az_raw"]]),
                          ("100", "-200", "1024"))
-        self.assertAlmostEqual(float(first[col["accel_x_g"]]), -100 * 0.000976, places=4)
-        self.assertAlmostEqual(float(first[col["accel_y_g"]]), 1024 * 0.000976, places=4)
-        self.assertAlmostEqual(float(first[col["accel_z_g"]]), -200 * 0.000976, places=4)
+        self.assertAlmostEqual(float(first[col["accel_x_g"]]), -100 * 0.000976, places=3)
+        self.assertAlmostEqual(float(first[col["accel_y_g"]]), 1024 * 0.000976, places=3)
+        self.assertAlmostEqual(float(first[col["accel_z_g"]]), -200 * 0.000976, places=3)
         # gyro offset (6, -4, 2) is removed before the mapping: sensor (-9, 8, 32765)
         self.assertAlmostEqual(float(first[col["gyro_x_dps"]]), 9 * 0.07, places=3)
         self.assertAlmostEqual(float(first[col["gyro_z_dps"]]), 8 * 0.07, places=3)

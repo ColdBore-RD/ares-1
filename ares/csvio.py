@@ -54,8 +54,8 @@ def to_csv(log, vehicle, source=""):
                        gx_raw=r["gyro"][0], gy_raw=r["gyro"][1], gz_raw=r["gyro"][2],
                        pressure_pa=r["pressure_pa"], temp_c="%.2f" % (r["temp_c_x100"] / 100),
                        vbat_v="%.3f" % (r["vbat_mv"] / 1000),
-                       accel_x_g="%.4f" % (a[0] * a_scale), accel_y_g="%.4f" % (a[1] * a_scale),
-                       accel_z_g="%.4f" % (a[2] * a_scale), gyro_x_dps="%.3f" % (g[0] * g_scale),
+                       accel_x_g="%.3f" % (a[0] * a_scale), accel_y_g="%.3f" % (a[1] * a_scale),
+                       accel_z_g="%.3f" % (a[2] * a_scale), gyro_x_dps="%.3f" % (g[0] * g_scale),
                        gyro_y_dps="%.3f" % (g[1] * g_scale), gyro_z_dps="%.3f" % (g[2] * g_scale))
         elif r["type"] == "gps":
             row.update(t_ms=r["t_ms"], seq=r["seq"], lat_deg="%.7f" % (r["lat_e7"] / 1e7),
