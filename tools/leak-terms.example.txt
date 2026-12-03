@@ -1,0 +1,10 @@
+# Private terms for tools/leak_check.py. Copy this file to leak-terms.local.txt (not tracked)
+# and list one term per line: the exact strings that must never appear in this repository.
+# Matching ignores case and also looks inside binary files and excluded paths.
+#
+# Typical entries:
+#   the USB serial of each of your boards, with and without separators
+#   your name and account names
+#   host names and private repository names
+AABBCCDDEEFF
+example-host-name

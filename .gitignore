@@ -1,0 +1,25 @@
+# local workspace notes: not part of the public repository
+/CLAUDE.md
+/STATUS.md
+/DECISIONS.md
+/.claude/
+
+# the local board allowlist and the private leak-check terms never leave this machine
+/config/boards.local.json
+/tools/leak-terms.local.txt
+
+# downloads and recordings: a real flight log holds real positions
+/data/
+
+# secrets
+.env
+.env.*
+!.env.example
+
+# python, node, scratch
+__pycache__/
+*.pyc
+.venv/
+node_modules/
+/tmp/
+*.log
