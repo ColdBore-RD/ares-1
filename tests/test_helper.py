@@ -313,6 +313,7 @@ class Recording(SessionCase):
         folder = pathlib.Path(self.tmp.name)
         log = lf.decode((folder / saved[0]["bin"]).read_bytes())
         rows = [r for r in log["records"] if r["type"] == "data"]
+        self.assertEqual(log["header"]["source_flags"], lf.SOURCE_LIVE)
         self.assertEqual(len(rows), saved[0]["samples"])
         self.assertGreater(len(rows), 30)
         self.assertTrue(all(r["pressure_pa"] == 0 for r in rows))      # not measured

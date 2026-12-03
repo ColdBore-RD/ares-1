@@ -15,6 +15,7 @@
 # header.baro_osr_p=16
 # header.baro_iir=16
 # header.baro_rate_hz=50
+# header.source_flags=1
 # header.accel_offset=0 0 0
 # header.gyro_offset=-6 2 -4
 # header.pad_pressure_pa=99200

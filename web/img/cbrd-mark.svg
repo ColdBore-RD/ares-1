@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="14 10 172 153" role="img" aria-label="Cold Bore R&amp;D">
+  <g fill="none" stroke-linecap="square" stroke-linejoin="miter">
+    <path d="M 21.25,156.25 L 178.75,156.25 L 100.00,16.25 Z" stroke="#76FF4B" stroke-width="2.10"/>
+    <path d="M 21.25,156.25 L 59.75,86.25 L 79.00,116.00 L 100.00,16.25 L 178.75,156.25" stroke="#76FF4B" stroke-width="1.47"/>
+    <path d="M 122.05,55.45 L 101.05,55.45 M 132.29,73.65 L 111.29,73.65 M 142.52,91.85 L 121.52,91.85 M 152.76,110.05 L 131.76,110.05" stroke="#4BC92A" stroke-width="0.95" stroke-linecap="butt"/>
+    <path d="M 100.00,16.25 L 100.00,101.12" stroke="#4BC92A" stroke-width="1.47"/>
+    <circle cx="100.00" cy="116.00" r="14.88" stroke="#76FF4B" stroke-width="2.10"/>
+    <path d="M 62.38,116.00 L 85.12,116.00 M 114.88,116.00 L 137.62,116.00 M 100.00,78.38 L 100.00,101.12 M 100.00,130.88 L 100.00,153.62" stroke="#4BC92A" stroke-width="1.47" stroke-linecap="butt"/>
+  </g>
+</svg>

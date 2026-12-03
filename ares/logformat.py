@@ -18,6 +18,7 @@ STATES = ["PAD", "BOOST", "COAST", "DESCENT", "LANDED"]
 FLAG_RESET, FLAG_GPS_FIX, FLAG_LOW_BATT, FLAG_IMU_FAULT = 0x01, 0x02, 0x04, 0x08
 
 AXES_SENSOR, AXES_ROCKET = 0, 1
+SOURCE_SYNTHETIC, SOURCE_LIVE = 0x01, 0x02   # header source flags; 0 = a flight computer's log
 NOT_IN_FLIGHT = 0xFFFFFFFF
 
 _DATA = struct.Struct("<IBBhhhhhhIhHHHH")
@@ -46,7 +47,7 @@ def pack_header(h):
     part0 = _HEAD0.pack(MAGIC, FORMAT_VERSION, 0, 2, fw[0], fw[1], fw[2], h["flight_id"],
                         h["imu_odr_hz"], h["accel_ug_per_lsb"], h["gyro_udps_per_lsb"],
                         h["log_rate_hz"], h["slow_rate_hz"], h["axes_frame"], h["baro_osr_p"],
-                        h["baro_iir"], h["baro_rate_hz"], 0, REC_HEADER, 0)
+                        h["baro_iir"], h["baro_rate_hz"], h["source_flags"], REC_HEADER, 0)
     part1 = _HEAD1.pack(MAGIC, FORMAT_VERSION, 1, 2, 0, *h["accel_offset"], *h["gyro_offset"],
                         h["pad_pressure_pa"], h["pad_temp_c_x100"], 0, REC_HEADER, 0)
     return _seal(part0) + _seal(part1)
@@ -56,7 +57,7 @@ DEFAULT_HEADER = {
     "fw": (0, 0, 0), "flight_id": 0, "imu_odr_hz": 104, "accel_ug_per_lsb": 976,
     "gyro_udps_per_lsb": 70000, "log_rate_hz": 100, "slow_rate_hz": 1, "axes_frame": AXES_SENSOR,
     "baro_osr_p": 16, "baro_iir": 16, "baro_rate_hz": 50, "accel_offset": (0, 0, 0),
-    "gyro_offset": (0, 0, 0), "pad_pressure_pa": 0, "pad_temp_c_x100": 0,
+    "gyro_offset": (0, 0, 0), "pad_pressure_pa": 0, "pad_temp_c_x100": 0, "source_flags": 0,
 }
 
 
@@ -104,7 +105,7 @@ def unpack(rec, offset=0):
                     "fw": (f[4], f[5], f[6]), "flight_id": f[7], "imu_odr_hz": f[8],
                     "accel_ug_per_lsb": f[9], "gyro_udps_per_lsb": f[10], "log_rate_hz": f[11],
                     "slow_rate_hz": f[12], "axes_frame": f[13], "baro_osr_p": f[14],
-                    "baro_iir": f[15], "baro_rate_hz": f[16]}
+                    "baro_iir": f[15], "baro_rate_hz": f[16], "source_flags": f[17]}
         if part == 1:
             f = _HEAD1.unpack(rec)
             return {"type": "header", "offset": offset, "part": 1, "accel_offset": f[5:8],

@@ -9,12 +9,13 @@ export const STATES = ['PAD', 'BOOST', 'COAST', 'DESCENT', 'LANDED'];
 export const FLAG_RESET = 0x01, FLAG_GPS_FIX = 0x02, FLAG_LOW_BATT = 0x04, FLAG_IMU_FAULT = 0x08;
 export const AXES_SENSOR = 0, AXES_ROCKET = 1;
 export const NOT_IN_FLIGHT = 0xffffffff;
+export const SOURCE_SYNTHETIC = 0x01, SOURCE_LIVE = 0x02; // header source flags; 0 = a flight computer's log
 
 export const DEFAULT_HEADER = Object.freeze({
   fw: [0, 0, 0], flight_id: 0, imu_odr_hz: 104, accel_ug_per_lsb: 976, gyro_udps_per_lsb: 70000,
   log_rate_hz: 100, slow_rate_hz: 1, axes_frame: AXES_SENSOR, baro_osr_p: 16, baro_iir: 16,
   baro_rate_hz: 50, accel_offset: [0, 0, 0], gyro_offset: [0, 0, 0], pad_pressure_pa: 0,
-  pad_temp_c_x100: 0,
+  pad_temp_c_x100: 0, source_flags: 0,
 });
 
 /** One 32-byte record. A record that fails its check is {type: 'corrupt'}: its fields are never used. */
@@ -58,7 +59,7 @@ export function unpack(bytes, view, o) {
         imu_odr_hz: view.getUint16(o + 12, true), accel_ug_per_lsb: view.getUint16(o + 14, true),
         gyro_udps_per_lsb: view.getUint32(o + 16, true), log_rate_hz: view.getUint16(o + 20, true),
         slow_rate_hz: bytes[o + 22], axes_frame: bytes[o + 23], baro_osr_p: bytes[o + 24],
-        baro_iir: bytes[o + 25], baro_rate_hz: bytes[o + 26],
+        baro_iir: bytes[o + 25], baro_rate_hz: bytes[o + 26], source_flags: bytes[o + 27],
       };
     }
     if (part === 1) {

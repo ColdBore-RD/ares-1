@@ -348,7 +348,8 @@ class Session(threading.Thread):
         v = self.vehicle
         f.write(lf.pack_header({"accel_ug_per_lsb": int(round(v.accel_g_per_lsb * 1e6)),
                                 "gyro_udps_per_lsb": int(round(v.gyro_dps_per_lsb * 1e6)),
-                                "log_rate_hz": 104, "axes_frame": lf.AXES_SENSOR}))
+                                "log_rate_hz": 104, "axes_frame": lf.AXES_SENSOR,
+                                "source_flags": lf.SOURCE_LIVE | (lf.SOURCE_SYNTHETIC if self.synthetic else 0)}))
         self._rec = {"file": f, "path": path, "name": path.name, "t0": None, "wraps": 0, "last": 0, "n": 0}
 
     def _record_sample(self, seq, t_us, acc, gyr, temp_raw):

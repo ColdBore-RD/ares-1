@@ -29,7 +29,8 @@ TERMS_FILE = ROOT / "tools" / "leak-terms.local.txt"
 
 # Paths (prefixes, forward slashes) where the generic patterns are not applied, and why.
 GENERIC_EXCLUDED = {
-    "web/vendor/": "third-party minified code and font licences; private terms are still checked",
+    "web/vendor/three/": "minified third-party code: its numeric constants match the coordinate "
+                         "pattern; private terms are still checked",
 }
 
 _OCTET = r"(?:25[0-5]|2[0-4]\d|1?\d?\d)"

@@ -7,6 +7,7 @@ from ares.crc import crc16, crc32
 
 def sample_file():
     out = bytearray(lf.pack_header({"fw": (1, 2, 3), "flight_id": 7, "gyro_offset": (6, -4, 2),
+                                    "source_flags": lf.SOURCE_SYNTHETIC,
                                     "pad_pressure_pa": 99200, "pad_temp_c_x100": 2412}))
     for i in range(5):
         out += lf.pack_data(1000 + 10 * i, 1, lf.FLAG_GPS_FIX, (100 + i, -200, 1024),
@@ -36,6 +37,7 @@ class RoundTrip(unittest.TestCase):
         h = log["header"]
         self.assertEqual((h["fw"], h["flight_id"], h["gyro_offset"]), ((1, 2, 3), 7, (6, -4, 2)))
         self.assertEqual((h["accel_ug_per_lsb"], h["gyro_udps_per_lsb"]), (976, 70000))
+        self.assertEqual(h["source_flags"], lf.SOURCE_SYNTHETIC)
         d = log["records"][4]
         self.assertEqual((d["t_ms"], d["state"], d["flags"], d["seq"]), (1020, 1, 2, 2))
         self.assertEqual((d["accel"], d["gyro"]), ((102, -200, 1024), (-3, 4, 32767)))

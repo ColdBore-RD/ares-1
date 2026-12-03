@@ -353,7 +353,7 @@ def write_log(samples, ev, p, rng, veh):
     # The logger measures the gyro offset on the pad; its estimate is close, not exact.
     gyro_offset = tuple(int(round(b / g_lsb)) for b in veh.to_sensor(bias))
     out = bytearray(lf.pack_header({
-        "fw": (0, 1, 0), "flight_id": 1, "gyro_offset": gyro_offset,
+        "fw": (0, 1, 0), "flight_id": 1, "gyro_offset": gyro_offset, "source_flags": lf.SOURCE_SYNTHETIC,
         "pad_pressure_pa": int(round(P0_PAD)), "pad_temp_c_x100": 2400,
         "accel_ug_per_lsb": int(round(a_lsb * 1e6)), "gyro_udps_per_lsb": int(round(g_lsb * 1e6)),
     }))

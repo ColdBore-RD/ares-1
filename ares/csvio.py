@@ -16,7 +16,7 @@ COLUMNS = ["type", "offset", "t_ms", "seq", "state", "flags",
            "reset_reason", "resumed_state", "boot_count", "since_launch_ms", "pad_pressure_pa"]
 HEADER_KEYS = ["format_version", "fw", "flight_id", "imu_odr_hz", "accel_ug_per_lsb",
                "gyro_udps_per_lsb", "log_rate_hz", "slow_rate_hz", "axes_frame", "baro_osr_p",
-               "baro_iir", "baro_rate_hz", "accel_offset", "gyro_offset", "pad_pressure_pa",
+               "baro_iir", "baro_rate_hz", "source_flags", "accel_offset", "gyro_offset", "pad_pressure_pa",
                "pad_temp_c_x100"]
 
 

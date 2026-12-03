@@ -59,6 +59,7 @@ test('decoder: record counts match what the generator wrote', () => {
     assert.equal(log.truncated, 0);
     assert.equal(log.header.accel_ug_per_lsb, 976);
     assert.equal(log.header.gyro_udps_per_lsb, 70000);
+    assert.equal(log.header.source_flags, 1); // synthetic
   }
 });
 
