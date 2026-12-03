@@ -58,7 +58,7 @@ export class TrackBuilder {
     this.cap = cap;
   }
 
-  /** Mark that data is missing before the next sample. */
+  /** Flag that data is missing before the next sample. */
   breakNext() {
     this._pendingBreak = true;
   }

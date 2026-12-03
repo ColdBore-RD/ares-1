@@ -110,7 +110,7 @@ def make_handler(app, port):
             path = self.path.split("?", 1)[0]
             if path == "/api/status":
                 return self._json(app.overview())
-            if path == "/api/files":
+            if path == "/api/saved":
                 return self._json({"files": app.files()})
             if path == "/api/events":
                 return self._events()

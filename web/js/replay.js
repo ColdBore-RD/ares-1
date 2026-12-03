@@ -92,7 +92,7 @@ export class ReplayView {
   async refreshSaved() {
     if (!this.helper.present) return;
     try {
-      const { files } = await this.helper.get('/api/files');
+      const { files } = await this.helper.get('/api/saved');
       const pick = $('rp-saved');
       pick.hidden = !files.length;
       pick.replaceChildren(new Option('Saved files…', ''), ...files.map((f) => new Option(f.name, f.name)));

@@ -52,7 +52,7 @@ export class AttitudeEstimator {
     this._va = 0;
   }
 
-  /** Mark the attitude as lost (restart, hole in the data, dead sensor). */
+  /** Flag the attitude as lost (restart, hole in the data, dead sensor). */
   lose(reason) {
     this.lost = reason;
     this.sinceRef = Infinity;
