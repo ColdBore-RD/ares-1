@@ -251,7 +251,7 @@ Two small ones fit beside these. The bench calibration assistant (1.1) should co
 
 ## 4.0 Bigger bets, further down the road
 
-These go past a viewer for one flight computer. Each says what was found when it was looked up (December 2026); check again before building. Status is one of: **planned** (wanted, after the versions above), **proposed** (not yet decided), **to explore** (worth a study first), **parked** (kept as an idea; today's hardware cannot do it).
+These go past a viewer for one flight computer. Each says what was found when it was looked up (December 2026); check again before building. Status is one of: **planned** (wanted, after the versions above), **to explore** (worth a study first), **parked** (kept as an idea; today's hardware cannot do it).
 
 ### One open flight file for every flight computer
 - **Status:** planned. The other bets below stand on it.
@@ -270,15 +270,6 @@ These go past a viewer for one flight computer. Each says what was found when it
 - **Why it is open:** the common free simulator lists the import of real altimeter data as planned, not done; course material was found that does the comparison by hand in a numerics package.
 - **Effort:** M after its four parts.
 - **Unlocked by:** Flight 1; proven by Flight 2.
-
-### Target-altitude coach
-- **Status:** proposed.
-- **You see:** for a contest flight with a target altitude and a target flight time: "At today's pressure and temperature, add 12 g to reach the target. Chance of an apogee within 3 m of it: 60 %." After each flight the model of that rocket tightens.
-- **Needs:** the open flight file (teams fly contest-approved commercial altimeters, not this project's board), the fitted model of the bet above, and the day's pressure and temperature typed in.
-- **Honest?** As a band with a probability, yes. Wind, launch angle and motor-to-motor variation set a floor on the band that no software removes; the coach shows that floor.
-- **Why it is open:** 1,107 teams registered for the 2026 American Rocketry Challenge. Its rules score what the altimeter displays and allow downloaded data for analysis. No analysis tool aimed at those teams was found.
-- **Effort:** M to L.
-- **Unlocked by:** Bench with sample files; real value from a team's second flight on.
 
 ### Every flight is a static test: a shared motor data set
 - **Status:** planned.
