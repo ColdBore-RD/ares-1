@@ -135,6 +135,13 @@ class Strictness(unittest.TestCase):
             self.assertTrue(rx.error or rx.rejected, size)
             self.assertIsNone(rx.result()[0])
 
+    def test_the_announce_line_takes_plain_numbers_only(self):
+        for fields in (["B", "0", "1_0", "00000000"], ["B", "0", "8", "0x000000"], ["B", "0", " +8", "00000000"],
+                       ["B", "0", "٥", "00000000"], ["B", "+0", "8", "00000000"]):
+            rx = pr.DumpReceiver(0)
+            rx.feed(fields)
+            self.assertEqual((rx.size, rx.rejected), (None, 1), fields)
+
     def test_offsets_and_data_are_plain_hex(self):
         rx = pr.DumpReceiver(0)
         rx.feed(["B", "0", "8", "%08X" % crc32(bytes(8))])

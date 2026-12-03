@@ -242,3 +242,6 @@ if __name__ == "__main__":
     except subprocess.CalledProcessError as e:
         print("leak check could not run: git %s failed" % " ".join(e.cmd[3:4]))
         sys.exit(2)
+    except OSError as e:                       # git itself is missing
+        print("leak check could not run: %s" % type(e).__name__)
+        sys.exit(2)

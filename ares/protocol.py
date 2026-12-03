@@ -67,6 +67,8 @@ def parse_info(fields):
 
 _CRC_TEXT = re.compile(r"[0-9A-F]{4}")          # exactly as the spec writes it
 _HEX = re.compile(r"[0-9A-Fa-f]+")
+_DEC = re.compile(r"[0-9]{1,12}")
+_CRC32_TEXT = re.compile(r"[0-9A-Fa-f]{8}")
 MAX_FILE = 16 * 1024 * 1024                    # a larger announced size is refused, not allocated
 
 
@@ -94,6 +96,8 @@ class DumpReceiver:
         try:
             kind = fields[0]
             if kind == "B" and len(fields) == 4:
+                if not (_DEC.fullmatch(fields[1]) and _DEC.fullmatch(fields[2]) and _CRC32_TEXT.fullmatch(fields[3])):
+                    raise ValueError("not plain numbers")
                 index, size, crc = int(fields[1]), int(fields[2]), int(fields[3], 16)
                 if index != self.index:
                     self.rejected += 1
