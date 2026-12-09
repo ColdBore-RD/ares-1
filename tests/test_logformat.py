@@ -175,8 +175,9 @@ class FirmwareSample(unittest.TestCase):
     def test_record_kinds(self):
         kinds = [r["type"] for r in self.log["records"]]
         self.assertEqual([kinds.count(k) for k in ("header", "boot", "data", "gps", "time", "corrupt")],
-                         [2, 2, 112, 2, 1, 1])
+                         [3, 2, 112, 2, 1, 1])
         self.assertEqual(self.log["truncated"], 7)
+        self.assertEqual(self.log["header"]["build"], "a1b2c3d+")
 
     def test_altitude_not_known_is_empty(self):
         gps = [r for r in self.log["records"] if r["type"] == "gps"]
@@ -197,6 +198,69 @@ class FirmwareSample(unittest.TestCase):
                 seen |= r["flags"]
         self.assertEqual(seen, sum(lf.FLAG_NAMES))      # the sample sets every defined bit
         self.assertTrue(all(seen >> b & 1 == 0 or (1 << b) in lf.FLAG_NAMES for b in range(8)))
+
+
+class BuildCommit(unittest.TestCase):
+    """Header part 2: the firmware build commit (issue 1)."""
+
+    def header_log(self, build):
+        return lf.decode(lf.pack_header({"fw": (0, 3, 0), "build": build}))
+
+    def test_three_header_records_carry_the_commit(self):
+        raw = lf.pack_header({"fw": (0, 3, 0), "build": "a1b2c3d+"})
+        self.assertEqual(len(raw), 3 * lf.RECORD_SIZE)
+        self.assertEqual([raw[i * 32 + 6] for i in range(3)], [3, 3, 3])
+        log = lf.decode(raw)
+        self.assertEqual([r["type"] for r in log["records"]], ["header"] * 3)
+        self.assertEqual(log["header"]["build"], "a1b2c3d+")
+        self.assertEqual(log["header"]["fw"], (0, 3, 0))
+
+    def test_twenty_characters_fit_with_no_terminator(self):
+        text = "0123456789abcdef0123"
+        self.assertEqual(self.header_log(text)["header"]["build"], text)
+
+    def test_twenty_one_characters_are_refused(self):
+        with self.assertRaises(ValueError):
+            lf.pack_header({"build": "x" * 21})
+        for bad in ("a b", "café"):
+            with self.assertRaises((ValueError, UnicodeEncodeError)):
+                lf.pack_header({"build": bad})
+
+    def test_text_after_the_terminator_is_ignored(self):
+        rec = bytearray(lf.pack_header({"build": "abc1234"})[64:])
+        rec[8 + 10] = ord("z")                      # past the NUL that ends "abc1234"
+        rec[30:32] = struct.pack("<H", crc16(bytes(rec[:30])))
+        self.assertEqual(lf.unpack(bytes(rec))["build"], "abc1234")
+
+    def test_a_non_printable_commit_is_a_corrupt_record(self):
+        rec = bytearray(lf.pack_header({"build": "abc1234"})[64:])
+        rec[8 + 2] = 0x07
+        rec[30:32] = struct.pack("<H", crc16(bytes(rec[:30])))
+        self.assertEqual(lf.unpack(bytes(rec))["type"], "corrupt")
+
+    def test_an_empty_commit_means_not_recorded(self):
+        rec = bytearray(lf.pack_header({"build": "abc1234"})[64:])
+        rec[8:28] = bytes(20)
+        rec[30:32] = struct.pack("<H", crc16(bytes(rec[:30])))
+        r = lf.unpack(bytes(rec))
+        self.assertEqual((r["type"], r["part"], "build" in r), ("header", 2, False))
+
+    def test_a_log_without_part_two_has_no_build_and_reads_as_unknown(self):
+        log = lf.decode(sample_file())
+        self.assertNotIn("build", log["header"])
+        text = csvio.to_csv(log, vehicle.load("peregrine-1"), "old.bin")
+        self.assertIn("# build=unknown\n", text)
+
+    def test_the_csv_names_the_commit(self):
+        raw = lf.pack_header({"build": "a1b2c3d"}) + lf.pack_data(0, 0, 0, (0, 0, 0), (0, 0, 0), 0, 0, 0, 0)
+        text = csvio.to_csv(lf.decode(raw), vehicle.load("peregrine-1"), "new.bin")
+        self.assertIn("# build=a1b2c3d\n", text)
+        self.assertNotIn("# build=unknown", text)
+
+    def test_a_file_with_no_header_reads_as_unknown(self):
+        raw = lf.pack_data(0, 0, 0, (0, 0, 0), (0, 0, 0), 0, 0, 0, 0)
+        text = csvio.to_csv(lf.decode(raw), vehicle.load("peregrine-1"), "bare.bin")
+        self.assertIn("# build=unknown\n", text)
 
 
 if __name__ == "__main__":

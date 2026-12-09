@@ -82,6 +82,16 @@ export function unpack(bytes, view, o) {
         pad_temp_c_x100: i16(24),
       };
     }
+    if (part === 2) {
+      let end = o + 8;
+      while (end < o + 28 && bytes[end] !== 0) end++;
+      for (let k = o + 8; k < end; k++) {
+        if (bytes[k] < 0x21 || bytes[k] > 0x7e) return { type: 'corrupt', offset: o, why: 'build text' };
+      }
+      const text = String.fromCharCode(...bytes.subarray(o + 8, end));
+      // an empty commit means "not recorded": the key stays out of the header
+      return text ? { type: 'header', offset: o, part, build: text } : { type: 'header', offset: o, part };
+    }
     return { type: 'corrupt', offset: o, why: 'header part ' + part };
   }
   return { type: 'corrupt', offset: o, why: 'type ' + kind };

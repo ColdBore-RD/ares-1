@@ -152,6 +152,9 @@ export class ReplayView {
     $('rp-empty').hidden = true;
     $('rp-main').hidden = false;
     setText($('rp-name'), name);
+    const buildEl = $('rp-build');
+    buildEl.hidden = !track.hasHeader;
+    if (track.hasHeader) setText(buildEl, `firmware ${track.header.fw.join('.')}, build ${track.header.build || 'unknown'}`);
     const flags = track.header.source_flags || 0;
     $('rp-synthetic').hidden = !(flags & SOURCE_SYNTHETIC);
     const kind = $('rp-kind');

@@ -237,3 +237,41 @@ test('firmware sample: an unknown GPS altitude is never a number, and the baro-f
   for (const r of log.records) if (r.type === 'data') seen |= r.flags;
   for (let b = 0; b < 8; b++) if (seen >> b & 1) assert.ok(FLAG_NAMES[1 << b], 'flag bit ' + b + ' has a name');
 });
+
+/** A header part 2 record (the firmware build commit) with a valid CRC. */
+function buildRecord(text, parts = 3) {
+  const b = new Uint8Array(32);
+  b.set(enc('ARES'), 0);
+  b[4] = 1; b[5] = 2; b[6] = parts;
+  b.set(enc(text), 8);
+  b[28] = 1; // type 1, header
+  reseal(b, 0);
+  return b;
+}
+
+test('header part 2 carries the firmware build commit', () => {
+  const log = decodeLog(buildRecord('a1b2c3d+'));
+  assert.equal(log.records[0].type, 'header');
+  assert.equal(log.header.build, 'a1b2c3d+');
+  assert.equal(decodeLog(buildRecord('0123456789abcdef0123')).header.build, '0123456789abcdef0123'); // 20: no terminator
+  assert.equal(decodeLog(buildRecord('abc1234', 2)).header.build, 'abc1234'); // the part count byte is not checked
+});
+
+test('a bad or empty build record', () => {
+  const bad = buildRecord('abc1234');
+  bad[10] = 0x07;
+  reseal(bad, 0);
+  assert.equal(decodeLog(bad).records[0].type, 'corrupt');
+  const empty = decodeLog(buildRecord(''));
+  assert.equal(empty.records[0].type, 'header');
+  assert.equal('build' in empty.header, false);
+});
+
+test('a log without part 2 has no build, and the csv line is read back', () => {
+  assert.equal('build' in decodeLog(short).header, false);
+  const text = readFileSync(file('tests/fixtures/short-flight.csv'), 'utf8');
+  const known = parseCsv(text.replace('# truncated_bytes', '# build=a1b2c3d+\n# truncated_bytes'));
+  assert.equal(known.header.build, 'a1b2c3d+');
+  const unknown = parseCsv(text.replace('# truncated_bytes', '# build=unknown\n# truncated_bytes'));
+  assert.equal('build' in unknown.header, false);
+});
