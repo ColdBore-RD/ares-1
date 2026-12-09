@@ -1,8 +1,13 @@
+import pathlib
 import struct
 import unittest
 
 from ares import csvio, logformat as lf, vehicle
 from ares.crc import crc16, crc32
+
+
+def col_of(name):
+    return csvio.COLUMNS.index(name)
 
 
 def sample_file():
@@ -14,6 +19,7 @@ def sample_file():
                             (-3, 4, 32767), 99000 - i, 2400, 4011, i)
     out += lf.pack_gps(1040, 12, -34, 12345, 9, 1, 110, 250, 9000, 0)
     out += lf.pack_boot(180, 1, 3, 2, 9000, 99200)
+    out += lf.pack_time(1050, 1010, 2031, 5, 4, 13, 7, 59, 250)
     return bytes(out)
 
 
@@ -32,7 +38,7 @@ class RoundTrip(unittest.TestCase):
     def test_every_record_type(self):
         log = lf.decode(sample_file())
         kinds = [r["type"] for r in log["records"]]
-        self.assertEqual(kinds, ["header", "header"] + ["data"] * 5 + ["gps", "boot"])
+        self.assertEqual(kinds, ["header", "header"] + ["data"] * 5 + ["gps", "boot", "time"])
         self.assertEqual(log["truncated"], 0)
         h = log["header"]
         self.assertEqual((h["fw"], h["flight_id"], h["gyro_offset"]), ((1, 2, 3), 7, (6, -4, 2)))
@@ -47,6 +53,27 @@ class RoundTrip(unittest.TestCase):
         b = log["records"][8]
         self.assertEqual((b["reset_reason"], b["resumed_state"], b["boot_count"],
                           b["since_launch_ms"]), (1, 3, 2, 9000))
+        u = log["records"][9]
+        self.assertEqual((u["t_ms"], u["read_t_ms"]), (1050, 1010))
+        self.assertEqual(lf.utc_text(u), "2031-05-04T13:07:59.250Z")
+        self.assertEqual(lf.first_utc_date(log), "2031-05-04")
+        self.assertIsNone(lf.first_utc_date(lf.decode(sample_file()[:64])))
+
+    def test_time_record_is_the_decided_layout(self):
+        # uint32 t_ms, uint32 read_t_ms, uint16 year, uint8 month, day, hour, minute, second, pad,
+        # uint16 ms, 10 reserved, uint16 type 4, uint16 crc
+        rec = lf.pack_time(7, 5, 2030, 12, 31, 23, 59, 60, 999)
+        self.assertEqual(len(rec), 32)
+        f = struct.unpack("<IIHBBBBBBH10sHH", rec)
+        self.assertEqual(f[:10], (7, 5, 2030, 12, 31, 23, 59, 60, 0, 999))
+        self.assertEqual((f[10], f[11]), (bytes(10), 4))
+
+    def test_time_out_of_range_is_corrupt(self):
+        for fields in ((1999, 1, 1, 0, 0, 0, 0), (2031, 13, 1, 0, 0, 0, 0), (2031, 1, 0, 0, 0, 0, 0),
+                       (2031, 1, 1, 24, 0, 0, 0), (2031, 1, 1, 0, 60, 0, 0), (2031, 1, 1, 0, 0, 61, 0),
+                       (2031, 1, 1, 0, 0, 0, 1000)):
+            r = lf.unpack(lf.pack_time(0, 0, *fields))
+            self.assertEqual((r["type"], r.get("why")), ("corrupt", "time out of range"), fields)
 
     def test_data_record_is_the_decided_layout(self):
         # uint32 t_ms, uint8 state, uint8 flags, int16 x6, uint32 pressure, int16 temp,
@@ -64,7 +91,7 @@ class Damage(unittest.TestCase):
         data = bytearray(sample_file())
         data[2 * 32 + 9] ^= 0x10
         kinds = [r["type"] for r in lf.decode(bytes(data))["records"]]
-        self.assertEqual(kinds, ["header", "header", "corrupt"] + ["data"] * 4 + ["gps", "boot"])
+        self.assertEqual(kinds, ["header", "header", "corrupt"] + ["data"] * 4 + ["gps", "boot", "time"])
 
     def test_every_single_bit_flip_in_a_record_is_caught(self):
         rec = lf.pack_data(123456, 2, 0, (1, 2, 3), (4, 5, 6), 99000, 2400, 4000, 77)
@@ -108,7 +135,9 @@ class Csv(unittest.TestCase):
         rows = [x.split(",") for x in lines if not x.startswith("#")]
         self.assertEqual(rows[0], csvio.COLUMNS)
         self.assertTrue(all(len(r) == len(csvio.COLUMNS) for r in rows))
-        self.assertEqual([r[0] for r in rows[1:]], ["data"] * 5 + ["gps", "boot"])
+        self.assertEqual([r[0] for r in rows[1:]], ["data"] * 5 + ["gps", "boot", "time"])
+        self.assertEqual(rows[-1][col_of("utc")], "2031-05-04T13:07:59.250Z")
+        self.assertEqual(rows[-1][col_of("utc_read_t_ms")], "1010")
         col = {name: i for i, name in enumerate(csvio.COLUMNS)}
         first = rows[1]
         # raw stays in the sensor frame; the g columns are rocket axes: x = -sensor x,
@@ -128,6 +157,46 @@ class Csv(unittest.TestCase):
         rows = [x.split(",") for x in csvio.to_csv(lf.decode(bytes(data)), vehicle.load()).splitlines()
                 if not x.startswith("#")]
         self.assertEqual(rows[2][:2], ["corrupt", "96"])
+
+
+class FirmwareSample(unittest.TestCase):
+    """A log written by the flight firmware's own record packers (a copy of its decoder sample;
+    every value in it is synthetic). The .csv beside it is what the firmware's own decoder writes."""
+
+    def setUp(self):
+        base = pathlib.Path(__file__).parent / "fixtures"
+        self.log = lf.decode((base / "firmware-sample.bin").read_bytes())
+        self.csv = (base / "firmware-sample.csv").read_text(encoding="utf-8")
+
+    def test_csv_equals_the_firmware_decoder(self):
+        text = csvio.to_csv(self.log, vehicle.load(), "sample.bin")
+        self.assertEqual(text.splitlines(), self.csv.splitlines())
+
+    def test_record_kinds(self):
+        kinds = [r["type"] for r in self.log["records"]]
+        self.assertEqual([kinds.count(k) for k in ("header", "boot", "data", "gps", "time", "corrupt")],
+                         [2, 2, 112, 2, 1, 1])
+        self.assertEqual(self.log["truncated"], 7)
+
+    def test_altitude_not_known_is_empty(self):
+        gps = [r for r in self.log["records"] if r["type"] == "gps"]
+        self.assertEqual((gps[0]["lat_e7"], gps[0]["lon_e7"], gps[0]["alt_cm"]), (12345, -67890, 15025))
+        self.assertEqual(gps[1]["alt_cm"], lf.ALT_UNKNOWN)
+        rows = [x.split(",") for x in self.csv.splitlines() if x.startswith("gps,")]
+        col = csvio.COLUMNS.index("gps_alt_m")
+        self.assertEqual([r[col] for r in rows], ["150.25", ""])
+
+    def test_baro_fault_flag(self):
+        hit = [r for r in self.log["records"] if r["type"] == "data" and r["flags"] & lf.FLAG_BARO_FAULT]
+        self.assertEqual([(r["pressure_pa"], r["flags"]) for r in hit], [(0, lf.FLAG_LOW_BATT | lf.FLAG_BARO_FAULT)])
+
+    def test_every_flag_bit_in_the_sample_has_a_name(self):
+        seen = 0
+        for r in self.log["records"]:
+            if r["type"] == "data":
+                seen |= r["flags"]
+        self.assertEqual(seen, sum(lf.FLAG_NAMES))      # the sample sets every defined bit
+        self.assertTrue(all(seen >> b & 1 == 0 or (1 << b) in lf.FLAG_NAMES for b in range(8)))
 
 
 if __name__ == "__main__":

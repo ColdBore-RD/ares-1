@@ -7,7 +7,9 @@ import { AttitudeEstimator, TRUST } from './attitude.js';
 import { qMul, qConj, tiltDeg } from './quat.js';
 import { G0, DEG } from './vehicle.js';
 import { saturated } from './track.js';
-import { $, setChip, setText, trustLevel } from './ui.js';
+import { $, ICON, setChip, setText, trustLevel } from './ui.js';
+import { PadState } from './pad.js';
+import { RadioState } from './radio.js';
 
 const WINDOW_S = 10; // seconds of data on the plots
 const CAP = 8192; // samples kept (more than WINDOW_S at any rate up to 400 Hz)
@@ -18,6 +20,13 @@ const LINK_TEXT = {
   unplugged: ['critical', 'Unplugged'], busy: ['critical', 'Port in use'], error: ['critical', 'Error'],
   refused: ['critical', 'Refused'], idle: ['off', 'Not connected'], lost: ['critical', 'Helper stopped'],
 };
+
+/** One stored file as the board listed it. A mark the board did not send is left out, not guessed. */
+export function fileLabel(f) {
+  const launch = f.launch === null ? '' : f.launch ? ' · launch' : ' · no launch';
+  const got = f.downloaded === null ? '' : f.downloaded ? ' · downloaded' : ' · not downloaded';
+  return `${f.index}: ${f.size} bytes · CRC ${f.crc32}${launch}${got}`;
+}
 
 export class LiveView {
   constructor(vehicle, helper, openSaved) {
@@ -47,6 +56,8 @@ export class LiveView {
     this.lastWall = 0;
     this.lastUi = 0;
     this.savedName = null;
+    this.pad = new PadState();
+    this.radio = new RadioState();
 
     if (!helper.present) {
       $('live-nohelper').hidden = false;
@@ -76,6 +87,16 @@ export class LiveView {
       for (const s of d.s) this._ingest(s);
     });
     helper.on('download', (d) => this._onDownload(d));
+    helper.on('files', (d) => this._onFiles(d));
+    helper.on('ack', (d) => this._onAck(d));
+    helper.on('pad', (d) => {
+      this.pad.feed(d, performance.now());
+      $('live-pad').hidden = false;
+    });
+    helper.on('radio', (d) => {
+      this.radio.feed(d, performance.now());
+      $('live-radio').hidden = false;
+    });
     helper.on('recording', (d) => {
       this._note(`Saved ${d.bin} and its .csv: ${d.samples} samples.`, d.bin);
     });
@@ -83,9 +104,14 @@ export class LiveView {
 
     $('live-connect').addEventListener('click', () => this._connectClick());
     $('live-record').addEventListener('click', () => this._command('/api/record', { on: !this.status.recording }));
+    $('live-list').addEventListener('click', () => {
+      this._note('Asking the board for its file list.');
+      this._command('/api/list', {});
+    });
     $('live-download').addEventListener('click', () => {
+      const pick = $('live-file');
       this._note('Asking the board for its flight log.');
-      this._command('/api/download', { index: 0 });
+      this._command('/api/download', { index: pick.hidden ? 0 : Number(pick.value) });   // 0 is the newest file
     });
     $('live-upright').addEventListener('click', () => {
       this.qRef = this.est.q.slice();
@@ -172,10 +198,39 @@ export class LiveView {
     }
   }
 
+  _onFiles(d) {
+    const pick = $('live-file');
+    if (d.state !== 'done') {
+      pick.hidden = true;
+      this._note(d.message || 'The file list failed.');
+      return;
+    }
+    pick.replaceChildren(...d.files.map((f) => new Option(fileLabel(f), f.index)));
+    pick.hidden = !d.files.length;
+    const waiting = d.files.filter((f) => f.launch && f.downloaded === false).length;
+    this._note(d.files.length
+      ? `${d.files.length} file(s) on the board, the newest first.` + (waiting ? ` ${waiting} with a launch not downloaded yet.` : '')
+      : 'The board holds no files.');
+  }
+
+  _onAck(d) {
+    // Added to the note of the download it belongs to: whether the board now knows the file is safe here.
+    setText($('live-note'), `${$('live-note').textContent} ${d.message}`);
+    if (d.state !== 'marked') return;
+    for (const o of $('live-file').options) {
+      if (Number(o.value) === d.index) o.textContent = o.textContent.replace('not downloaded', 'downloaded');
+    }
+  }
+
   _onStatus(s) {
     const was = this.status.link;
     this.status = s;
-    if (s.link === 'streaming' && was !== 'streaming' && was !== 'downloading' && was !== 'silent') this._resetStream();
+    const up = (l) => l === 'streaming' || l === 'silent' || l === 'downloading';
+    if (s.link === 'streaming' && !up(was)) this._resetStream();
+    if (up(s.link) && !up(was)) {
+      this.pad.reset(); // the status of another connection is not this one's
+      this.radio.reset();
+    }
     const [level, text] = LINK_TEXT[s.link] || ['off', s.link];
     const who = s.board ? ` · ${s.board.label}${s.board.hint ? ' ' + s.board.hint : ''}` : '';
     setChip($('live-status'), level, text + who);
@@ -214,10 +269,37 @@ export class LiveView {
     rec.setAttribute('aria-pressed', String(!!this.status.recording));
     rec.textContent = this.status.recording ? 'Stop recording' : 'Record';
     $('live-download').disabled = !up;
+    $('live-list').disabled = !up;
+    if (!up && link !== 'downloading') $('live-file').hidden = true;   // a file list belongs to one connection
     if (off && o && !boards.length) {
       const refused = o.refused && o.refused.length ? ` ${o.refused.length} other port(s) refused.` : '';
       setText($('live-message'), (o.problem || 'No allowlisted board is plugged in.') + refused);
     }
+  }
+
+  /** The flight computer panel. A warning is never shown by colour alone: it carries its icon. */
+  _drawPad(now) {
+    if ($('live-pad').hidden) return;
+    const link = this.status.link;
+    const v = this.pad.view(now, link === 'streaming' || link === 'silent' || link === 'downloading');
+    setText($('pad-why'), v.why);
+    for (const [name, c] of Object.entries(v.cells)) {
+      const mark = c.level === 'warn' || c.level === 'critical' ? ICON[c.level] + ' ' : '';
+      setText($('pad-' + name), mark + c.text);
+      setText($('pad-' + name + '-note'), c.note || ' ');
+    }
+  }
+
+  /** The radio panel: values only from packets that counted; a reject, a gap and a restart said in words. */
+  _drawRadio(now) {
+    if ($('live-radio').hidden) return;
+    const v = this.radio.view(now);
+    for (const [name, c] of Object.entries(v.cells)) {
+      const mark = c.level === 'warn' || c.level === 'critical' ? ICON[c.level] + ' ' : '';
+      setText($('radio-' + name), mark + c.text);
+      setText($('radio-' + name + '-note'), c.note || ' ');
+    }
+    setText($('radio-events'), v.events.slice(-3).map((e) => e.text).join(' · '));
   }
 
   /** One sample from the helper: [seq, t_us, ax, ay, az, gx, gy, gz, temp_raw], raw counts, sensor axes. */
@@ -323,6 +405,8 @@ export class LiveView {
       setText($('live-tilt'), lost ? 'not known' : tiltDeg(q).toFixed(0) + '°');
     }
     setText($('lt-temp'), this.tempC === null || stale ? '–' : this.tempC.toFixed(1) + ' °C');
+    this._drawPad(now);
+    this._drawRadio(now);
     if (!this.paused) {
       const box = $('live-console');
       const head = '   seq        t_us      ax     ay     az       gx     gy     gz    temp';

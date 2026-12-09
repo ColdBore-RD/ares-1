@@ -10,6 +10,7 @@ import types
 import unittest
 
 from ares import boards, fakeboard, link, logformat as lf, protocol as pr, server, synth, vehicle
+from ares.crc import crc32
 
 LISTED = "0123456789AB"          # fake serials: nothing here is a real board
 OTHER = "BA9876543210"
@@ -316,12 +317,168 @@ class Download(SessionCase):
 
     def test_files_are_never_overwritten(self):
         with tempfile.TemporaryDirectory() as tmp:
-            a = link.save_download(tmp, self.LOG, VEH, stamp="20260101-120000")
-            b = link.save_download(tmp, self.LOG[:320], VEH, stamp="20260101-120000")
-            self.assertEqual(a[0].name, "flight-20260101-120000.bin")
-            self.assertEqual(b[0].name, "flight-20260101-120000-2.bin")
-            self.assertEqual(a[0].read_bytes(), self.LOG)
+            a = link.save_download(tmp, self.LOG, VEH)
+            stem = link.log_name(lf.decode(self.LOG), self.LOG, VEH.id)
+            self.assertEqual(a[0].name, stem + ".bin")
+            self.assertEqual(link.save_download(tmp, self.LOG, VEH)[0], a[0])   # the same download: kept
+            # other bytes under that name (damaged on disk, say) are never replaced
+            a[0].write_bytes(self.LOG[:320])
+            b = link.save_download(tmp, self.LOG, VEH)
+            self.assertEqual(b[0].name, stem + "-2.bin")
+            self.assertEqual(a[0].read_bytes(), self.LOG[:320])
+            self.assertEqual(b[0].read_bytes(), self.LOG)
             self.assertEqual(len(list(pathlib.Path(tmp).iterdir())), 4)
+
+    def test_log_name(self):
+        head = lf.pack_header({"fw": (1, 0, 0), "flight_id": 7})
+        rec = lf.pack_time(500, 460, 2031, 5, 4, 13, 7, 59, 250)
+        data = head + rec
+        self.assertEqual(link.log_name(lf.decode(data), data, "peregrine-1"),
+                         "2031-05-04_peregrine-1_f7_%08X" % crc32(data))
+        self.assertEqual(link.log_name(lf.decode(head), head, "peregrine-1"), "peregrine-1_f7_%08X" % crc32(head))
+        self.assertEqual(link.log_name(lf.decode(rec), rec, "peregrine-1"),
+                         "2031-05-04_peregrine-1_fx_%08X" % crc32(rec))
+
+
+class FilesAndAck(SessionCase):
+    """A board that keeps several logs with launch and downloaded marks."""
+    OLD = synth.generate("short", seed=3)[0]
+    NEW = synth.generate("short", seed=4)[0][:3200]
+
+    def board(self, **kw):
+        self.fake = fakeboard.FakeBoard(VEH, files=[(self.NEW, False), (self.OLD, True)], **kw)
+        s = self.start(lambda device: self.fake)
+        s.connect("b0")
+        self.assertTrue(self.link_is("streaming"))
+        return s
+
+    def wait_event(self, name, timeout=20):
+        """The next event of this name that is not progress. Events of other names are kept for later."""
+        kept = self.__dict__.setdefault("kept", [])
+
+        def take():
+            while not self.q.empty():
+                kept.append(self.q.get_nowait())
+            for i, (event, data) in enumerate(kept):
+                if event == name and data.get("state") != "running":
+                    del kept[i]
+                    return [data]
+            return []
+        got = []
+        self.assertTrue(wait_for(lambda: got.extend(take()) or got, timeout), name)
+        return got[0]
+
+    def test_nothing_is_asked_of_the_board_until_the_user_asks(self):
+        port = ScriptedPort([sample_line(i) for i in range(30)])
+        s = self.start(lambda device: port)
+        s.connect("b0")
+        self.assertTrue(self.link_is("streaming"))
+        time.sleep(0.4)
+        self.assertEqual(port.written, b"info\n")       # no list, dump or ack on its own
+
+    def test_list_shows_size_checksum_and_marks(self):
+        s = self.board()
+        s.request_list()
+        files = self.wait_event("files")
+        self.assertEqual(files["state"], "done", files)
+        self.assertEqual([(f["index"], f["size"], f["launch"], f["downloaded"]) for f in files["files"]],
+                         [(0, len(self.NEW), False, False), (1, len(self.OLD), True, False)])
+        self.assertEqual(files["files"][1]["crc32"], "%08X" % crc32(self.OLD))
+
+    def test_old_list_lines_leave_the_marks_unknown(self):
+        s = self.start(lambda device: fakeboard.FakeBoard(VEH, self.OLD))
+        s.connect("b0")
+        self.assertTrue(self.link_is("streaming"))
+        s.request_list()
+        files = self.wait_event("files")
+        self.assertEqual([(f["size"], f["launch"], f["downloaded"]) for f in files["files"]],
+                         [(len(self.OLD), None, None)])
+
+    def test_a_verified_download_is_acknowledged_and_the_board_marks_it(self):
+        s = self.board()
+        s.request_list()
+        self.wait_event("files")
+        s.request_download(1)
+        done = self.wait_event("download")
+        self.assertEqual((done["state"], done["index"]), ("done", 1), done)
+        self.assertEqual((pathlib.Path(self.tmp.name) / done["bin"]).read_bytes(), self.OLD)
+        ack = self.wait_event("ack")
+        self.assertEqual((ack["state"], ack["index"]), ("marked", 1), ack)
+        self.assertEqual(self.fake.acks, [(1, "%08X" % crc32(self.OLD), True)])
+        s.request_list()
+        self.assertEqual([f["downloaded"] for f in self.wait_event("files")["files"]], [False, True])
+
+    def test_a_failed_download_is_never_acknowledged(self):
+        s = self.board()
+        s.request_download(5)                             # no such file
+        self.assertEqual(self.wait_event("download")["state"], "error")
+        time.sleep(0.3)
+        self.assertEqual(self.fake.acks, [])
+        self.assertEqual([d for e, d in self.kept if e == "ack"] + self.events("ack"), [])
+
+    def test_a_board_without_ack_says_so(self):
+        s = self.start(lambda device: fakeboard.FakeBoard(VEH, self.OLD))
+        s.connect("b0")
+        self.assertTrue(self.link_is("streaming"))
+        s.request_download(0)
+        self.assertEqual(self.wait_event("download")["state"], "done")
+        ack = self.wait_event("ack")
+        self.assertEqual(ack["state"], "refused", ack)
+        self.assertEqual(s.info.get("sketch"), "demo_board")   # the answer did not replace the info line
+
+    def test_a_file_that_changed_since_the_list_is_not_downloaded(self):
+        s = self.board()
+        s.request_list()
+        self.wait_event("files")
+        self.fake.files.insert(0, {"data": self.OLD[:640], "launch": False, "downloaded": False})  # a restart
+        s.request_download(1)
+        result = self.wait_event("download")
+        self.assertEqual(result["state"], "error", result)
+        self.assertIn("list the files again", result["message"])
+        self.assertEqual(list(pathlib.Path(self.tmp.name).iterdir()), [])
+        self.assertEqual(self.fake.acks, [])
+
+    def test_a_connection_that_ends_leaves_no_command_waiting(self):
+        port = ScriptedPort([sample_line(i) for i in range(30)])
+        s = self.start(lambda device: port)
+        s.connect("b0")
+        self.assertTrue(self.link_is("streaming"))
+        s.request_list()
+        self.assertTrue(wait_for(lambda: b"list\n" in port.written))
+        self.ports[:] = []
+        port.script.append(OSError("device removed"))
+        files = self.wait_event("files")
+        self.assertEqual(files["state"], "error", files)
+        self.assertIn("connection", files["message"])
+
+    def test_list_needs_a_connection(self):
+        s = self.start(lambda device: ScriptedPort([]))
+        with self.assertRaises(boards.Refused):
+            s.request_list()
+
+    def test_a_list_with_a_lost_line_never_hides_a_file(self):
+        # every 3rd line from the board is damaged, so some answers lack an F line or their end line
+        wait, link.LIST_WAIT_S = link.LIST_WAIT_S, 0.5
+        self.addCleanup(setattr, link, "LIST_WAIT_S", wait)
+        s = self.board(damage_every=3)
+        s.request_list()
+        files = self.wait_event("files", 30)
+        if files["state"] == "done":                       # shown only when complete
+            self.assertEqual([f["size"] for f in files["files"]], [len(self.NEW), len(self.OLD)])
+        else:
+            self.assertIn("damaged", files["message"])
+
+    def test_list_and_ack_get_through_damaged_lines(self):
+        wait, link.LIST_WAIT_S = link.LIST_WAIT_S, 0.5
+        self.addCleanup(setattr, link, "LIST_WAIT_S", wait)
+        s = self.board(damage_every=7)
+        s.request_list()
+        files = self.wait_event("files", 30)
+        self.assertEqual([f["size"] for f in files["files"]], [len(self.NEW), len(self.OLD)])
+        s.request_download(1)
+        self.assertEqual(self.wait_event("download", 60)["state"], "done")
+        self.assertEqual(self.wait_event("ack", 30)["state"], "marked")
+        self.assertTrue(self.fake.files[1]["downloaded"])
 
 
 class Recording(SessionCase):
@@ -427,6 +584,15 @@ class Server(unittest.TestCase):
         self.assertTrue(wait_for(lambda: self.app.session.status()["link"] == "streaming"))
         self.post("/api/disconnect", {})
 
+    def test_list_is_a_command_for_a_connected_board(self):
+        self.assertTrue(wait_for(lambda: self.app.session.status()["link"] == "idle"))
+        self.assertEqual(self.post("/api/list", {})[0], 403)
+        self.assertEqual(self.post("/api/connect", {"board": "b0"})[0], 200)
+        self.assertTrue(wait_for(lambda: self.app.session.status()["link"] == "streaming"))
+        self.assertEqual(self.post("/api/list", {})[0], 200)
+        self.post("/api/disconnect", {})
+        self.assertTrue(wait_for(lambda: self.app.session.status()["link"] == "idle"))
+
     def test_no_response_shows_a_whole_serial(self):
         status, data = self.request("GET", "/api/status")
         self.assertEqual(status, 200)
@@ -454,6 +620,63 @@ class Server(unittest.TestCase):
         conn.close()
         self.assertTrue({"status", "samples"} <= seen, seen)
         self.post("/api/disconnect", {})
+
+
+class FlightComputerStatus(SessionCase):
+    """The P, Q, T and W lines of the flight sketch reach the page as `pad` events"""
+
+    def test_a_simulated_flight_computer_sends_the_four_lines(self):
+        s = self.start(lambda device: fakeboard.FakeBoard(VEH, sketch="flight", stream=False, pad=True))
+        s.connect("b0")
+        got = []
+        self.assertTrue(wait_for(lambda: got.extend(self.events("pad")) or
+                                 {"P", "Q", "T", "W"} <= {e["kind"] for e in got}, 6.0))
+        p = [e for e in got if e["kind"] == "P"][-1]
+        self.assertEqual((p["state"], p["log"], p["free_kb"], p["arm_ok"]), ("PAD", "download", 5480, 1))
+        q = next(e for e in got if e["kind"] == "Q")
+        self.assertEqual((q["failed"], q["text"]), (16, "gps"))
+        w = next(e for e in got if e["kind"] == "W")
+        self.assertIn("download them, or logging stops", w["text"])      # the comma did not cut it
+        t = next(e for e in got if e["kind"] == "T")
+        self.assertEqual((t["from"], t["to"]), ("BOOT", "PAD"))
+        self.assertEqual(s.bad_lines, 0)
+        self.assertEqual(s.status()["link"], "silent")                   # no IMU stream: said so, not hidden
+
+    def test_a_status_line_that_cannot_be_read_is_counted_not_shown(self):
+        script = [(pr.frame("P,1000,PAD,0") + "\r\n").encode(), (pr.frame("T,PAD") + "\r\n").encode()]
+        s = self.start(lambda device: ScriptedPort(script))
+        s.connect("b0")
+        self.assertTrue(wait_for(lambda: s.bad_lines == 2))
+        time.sleep(0.1)
+        self.assertEqual(self.events("pad"), [])
+
+
+class ReceiverLines(SessionCase):
+    """A ground receiver held open like any allowlisted board: each `L` line becomes a `radio` event."""
+
+    def test_receiver_lines_reach_the_page(self):
+        import struct
+        from ares import lora
+
+        def lline(rx_ms, seq, verdict="ok", **kw):
+            v = dict(type=1, boot=2, seq=seq, state=0, lat_e7=0, lon_e7=0, gps_alt_m=0, baro_agl_m=0, sats=7,
+                     vbat_mv=4000, flags=0, self_test=0, fix_age_s=255)
+            v.update(kw)
+            data = struct.pack("<BHHBiihhBHBBB", *[v[k] for k in lora.FIELDS]) + bytes(8)
+            return (pr.frame("L,%d,%s,-905,62,%s" % (rx_ms, verdict, data.hex().upper())) + "\r\n").encode()
+
+        script = [lline(1000, 1), lline(2000, 4, fix_age_s=2, lat_e7=5, lon_e7=6), lline(3000, 5, "replay"),
+                  (pr.frame("L,4000,ok,-905") + "\r\n").encode()]
+        s = self.start(lambda device: ScriptedPort(script))
+        s.connect("b0")
+        self.assertTrue(wait_for(lambda: s.bad_lines == 1))            # the short L line
+        got = []
+        self.assertTrue(wait_for(lambda: got.extend(self.events("radio")) or len(got) == 3))
+        self.assertEqual([e["verdict"] for e in got], ["ok", "ok", "replay"])
+        self.assertEqual((got[1]["gap"], got[1]["lost"], got[1]["position"]["lat_e7"]), (2, 2, 5))
+        self.assertEqual(got[0]["rssi_dbm"], -90.5)
+        self.assertTrue(self.link_is("silent"))
+        self.assertIn("LoRa receiver", s.status()["message"])
 
 
 class DemoMode(unittest.TestCase):

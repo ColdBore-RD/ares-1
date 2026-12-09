@@ -34,7 +34,7 @@ class Helper {
 
   listen() {
     const es = new EventSource('api/events');
-    for (const name of ['status', 'samples', 'download', 'recording']) {
+    for (const name of ['status', 'samples', 'download', 'files', 'ack', 'recording', 'pad', 'radio']) {
       es.addEventListener(name, (e) => this._emit(name, JSON.parse(e.data)));
     }
     es.onerror = () => this._emit('lost'); // the browser tries again by itself

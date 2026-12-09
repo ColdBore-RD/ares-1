@@ -1,6 +1,6 @@
 # Flight log format
 
-Status: **proposal, version 1.** The 32-byte data record is the one the Kestrel v1 flight computer logs; its layout is fixed. Everything else on this page (record types, header, GPS, boot record, CSV) is ares-1's proposal for the parts that the flight firmware has not defined yet. The reference code is `ares/logformat.py` and `web/js/logformat.js`; both are tested against the same files.
+Status: **version 1, in use.** The 32-byte data record is the one the Kestrel v1 flight computer logs; its layout is fixed. The other parts of this page (record types, header, GPS, boot record, CSV) began as ares-1's proposal; the flight firmware now writes exactly these records. A file written by the flight firmware's own code is kept in `tests/fixtures/firmware-sample.bin` with the CSV that the firmware's decoder makes of it, and both readers here are tested against the pair. The reference code is `ares/logformat.py` and `web/js/logformat.js`; both are tested against the same files.
 
 ## File
 
@@ -10,7 +10,7 @@ Every record ends the same way:
 
 | Bytes | Type | Field |
 |---|---|---|
-| 28-29 | uint16 | record type: 0 data, 1 header, 2 GPS, 3 boot |
+| 28-29 | uint16 | record type: 0 data, 1 header, 2 GPS, 3 boot, 4 time |
 | 30-31 | uint16 | CRC-16 of bytes 0 to 29 |
 
 The CRC is CRC-16/CCITT-FALSE: polynomial 0x1021, start value 0xFFFF, no bit reflection, no final XOR. The check value for the ASCII text `123456789` is 0x29B1. A record of 32 zero bytes and a record of 32 0xFF bytes (erased flash) both fail this check, so an unwritten slot is never read as data.
@@ -49,7 +49,8 @@ Flags:
 | 0 | RESET | the first data record after a restart |
 | 1 | GPS_FIX | the GPS had a fix when the record was written |
 | 2 | LOW_BATT | the battery was below its limit |
-| 3 | IMU_FAULT | the IMU values of this record are not usable (proposed) |
+| 3 | IMU_FAULT | the IMU values of this record are not usable |
+| 4 | BARO_FAULT | no new pressure reading for this record (`pressure_pa` is 0) |
 
 The raw counts are in the **sensor's** axes unless the header says otherwise. The scale factors are in the header; without a header a reader uses the values of the vehicle profile (for the LSM6DSO32 at +/-32 g and 2000 dps: 976 micro-g and 70000 micro-degrees per second for one count). An int16 at +32767 or -32768 means the sensor was at the end of its range. Zeros on all six axes mean the IMU gave no data.
 
@@ -109,7 +110,7 @@ One per fix, about once per second (`<IiiiBBHHHHHHH`).
 | 0-3 | uint32 | `t_ms` | as in the data record |
 | 4-7 | int32 | `lat_e7` | degrees x 10^7 |
 | 8-11 | int32 | `lon_e7` | degrees x 10^7 |
-| 12-15 | int32 | `alt_cm` | centimetres above mean sea level |
+| 12-15 | int32 | `alt_cm` | centimetres above mean sea level; -2147483648 (0x80000000) means "not known" |
 | 16 | uint8 | `sats` | satellites used |
 | 17 | uint8 | `fix` | 0 none, 2 2D, 3 3D |
 | 18-19 | uint16 | `hdop_x100` | |
@@ -137,6 +138,27 @@ Written once after every start of the processor, before the first data record of
 | 28-31 | | type 3, CRC-16 | |
 
 After a restart the millisecond clock starts again, so the time of the records after it is not known exactly. `since_launch_ms` is the value the firmware saved before it lost power; it does not include the time the processor was off. A reader puts the later records at the latest of "just after the last record before the restart" and "launch time + `since_launch_ms`", and marks every time after the restart as approximate. A reader also treats a clock that goes backward, with or without a boot record, as a restart.
+
+## Time record (type 4)
+
+The GPS receiver's UTC date and time, so a log can be tied to its launch day (`<IIHBBBBBxH10xHH`). The flight computer writes one in each boot's part of a file, at the first valid RMC sentence (status A) after it starts logging; a log from a unit that never had a fix has none.
+
+| Bytes | Type | Field | Meaning |
+|---|---|---|---|
+| 0-3 | uint32 | `t_ms` | time of writing, on the same clock as the data records (keeps the file in time order) |
+| 4-7 | uint32 | `read_t_ms` | the clock when the receiver's sentence was read: the UTC below is the time at `read_t_ms` |
+| 8-9 | uint16 | `year` | 2000 to 2099 |
+| 10 | uint8 | `month` | 1 to 12 |
+| 11 | uint8 | `day` | 1 to 31 |
+| 12 | uint8 | `hour` | 0 to 23 |
+| 13 | uint8 | `minute` | 0 to 59 |
+| 14 | uint8 | `second` | 0 to 60 |
+| 15 | | reserved | 0 |
+| 16-17 | uint16 | `ms` | 0 to 999 |
+| 18-27 | | reserved | 0 |
+| 28-31 | | type 4, CRC-16 | |
+
+A time record with a field out of its range is a corrupt record. A reader that knows UTC at `read_t_ms` may put a UTC time on every record of the same boot; after a restart it waits for that boot's own time record.
 
 ## Order of records while logging
 
@@ -167,15 +189,16 @@ None of these is repaired or filled in. The ares-1 viewer draws each one on the 
 
 | Column | Rows | Meaning |
 |---|---|---|
-| `type` | all | `data`, `gps`, `boot` or `corrupt` |
+| `type` | all | `data`, `gps`, `boot`, `time` or `corrupt` |
 | `offset` | all | byte offset of the record in the `.bin` |
-| `t_ms`, `seq` | data, gps, (boot: `t_ms`) | as logged |
+| `t_ms`, `seq` | data, gps, (boot and time: `t_ms`) | as logged |
 | `state`, `flags` | data | as logged (numbers) |
 | `ax_raw` ... `gz_raw` | data | raw counts as logged |
 | `pressure_pa`, `temp_c`, `vbat_v` | data | pascal, degrees C, volt |
 | `accel_x_g` ... `gyro_z_dps` | data | rocket axes, offsets removed; for people and spreadsheets |
-| `lat_deg`, `lon_deg`, `gps_alt_m`, `sats`, `fix`, `hdop`, `speed_m_s`, `course_deg` | gps | |
+| `lat_deg`, `lon_deg`, `gps_alt_m`, `sats`, `fix`, `hdop`, `speed_m_s`, `course_deg` | gps | `gps_alt_m` is empty when the altitude is not known |
 | `reset_reason`, `resumed_state`, `boot_count`, `since_launch_ms`, `pad_pressure_pa` | boot | |
+| `utc`, `utc_read_t_ms` | time | ISO 8601 UTC with milliseconds (`2031-05-04T13:07:59.250Z`) and the clock it belongs to |
 
 A program that reads the CSV back uses the raw columns and computes the derived ones again, so rounding in the file cannot change a result.
 
@@ -185,6 +208,6 @@ Rocket axes: +Z along the rocket toward the nose, +Y out of the component side o
 
 ## Open questions for the flight firmware
 
-1. Is the use of the `reserved` field as a record type acceptable, or should the types be told apart another way?
+1. Settled: the flight firmware uses the `reserved` field of bytes 28-29 as the record type, as written here.
 2. Should the header hold a board identity? This proposal leaves it out on purpose: a log can then be shared without naming hardware.
 3. Should a live recording of the helper get its own format version instead of a `source_flags` bit?

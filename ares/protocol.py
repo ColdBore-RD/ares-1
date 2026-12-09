@@ -65,6 +65,83 @@ def parse_info(fields):
     return info
 
 
+def parse_file(fields):
+    """An `F` line as {"index", "size", "crc32", "launch", "downloaded"}, or None.
+
+    The older form has 4 fields: then "launch" and "downloaded" are None (not known), never guessed."""
+    if len(fields) not in (4, 6) or fields[0] != "F":
+        return None
+    if not (_DEC.fullmatch(fields[1]) and _DEC.fullmatch(fields[2]) and _CRC32_TEXT.fullmatch(fields[3])):
+        return None
+    out = {"index": int(fields[1]), "size": int(fields[2]), "crc32": fields[3].upper(),
+           "launch": None, "downloaded": None}
+    if len(fields) == 6:
+        if fields[4] not in ("L", "B") or fields[5] not in ("D", "N"):
+            return None
+        out["launch"], out["downloaded"] = fields[4] == "L", fields[5] == "D"
+    return out
+
+
+# ---- the flight computer's own status lines (peregrine-1 firmware/flight/flight.ino, header comment) ----
+PAD_FIELDS = ("t_ms", "state", "baro_fault", "gps_fix", "sats", "vbat_mv", "records", "dropped", "late_ticks",
+              "reset_reason", "log", "file", "free_kb", "arm_ok", "max_write_ms", "max_gap_ms", "bench_s_left",
+              "self_test", "go", "lora_sent", "lora_errors")
+_PAD_TEXT = {"state", "log"}
+_WORD = re.compile(r"[A-Za-z_]{1,16}")
+_SIGNED = re.compile(r"-?[0-9]{1,12}")
+
+
+def parse_pad(fields):
+    """A `P` line (once a second) as a dict of PAD_FIELDS, or None. `self_test` is -1 while the
+    boot self-test is pending, else the failed-check bits (0: every check passes)."""
+    if len(fields) != 1 + len(PAD_FIELDS) or fields[0] != "P":
+        return None
+    out = {}
+    for name, value in zip(PAD_FIELDS, fields[1:]):
+        if name in _PAD_TEXT:
+            if not _WORD.fullmatch(value):
+                return None
+            out[name] = value
+        elif name == "self_test":
+            if not _SIGNED.fullmatch(value) or not -1 <= int(value) <= 0xFF:
+                return None
+            out[name] = int(value)
+        else:
+            if not _DEC.fullmatch(value):
+                return None
+            out[name] = int(value)
+    return out
+
+
+def parse_self_test(fields):
+    """A `Q` line (the boot self-test is done) as {"t_ms", "failed", "text"}, or None.
+    `text` is "pass" or the names of the failed checks joined by "+"."""
+    if len(fields) != 4 or fields[0] != "Q" or not _DEC.fullmatch(fields[1]) or not _DEC.fullmatch(fields[2]):
+        return None
+    if not re.fullmatch(r"[a-z0-9_+]{1,120}", fields[3]) or int(fields[2]) > 0xFF:
+        return None
+    return {"t_ms": int(fields[1]), "failed": int(fields[2]), "text": fields[3]}
+
+
+def parse_transition(fields):
+    """A `T` line (a state change) as {"from", "to", "t_ms", "agl_m"}, or None."""
+    if len(fields) != 5 or fields[0] != "T" or not _WORD.fullmatch(fields[1]) or not _WORD.fullmatch(fields[2]):
+        return None
+    if not _DEC.fullmatch(fields[3]) or not _SIGNED.fullmatch(fields[4]):
+        return None
+    return {"from": fields[1], "to": fields[2], "t_ms": int(fields[3]), "agl_m": int(fields[4]) / 10}
+
+
+def parse_warning(fields):
+    """A `W` line as {"topic", "text"}, or None. The text may hold commas: it is the rest of the line."""
+    if len(fields) < 3 or fields[0] != "W" or not _WORD.fullmatch(fields[1]):
+        return None
+    text = ",".join(fields[2:])
+    if not text or any(ord(c) < 32 for c in text):
+        return None
+    return {"topic": fields[1], "text": text}
+
+
 _CRC_TEXT = re.compile(r"[0-9A-F]{4}")          # exactly as the spec writes it
 _HEX = re.compile(r"[0-9A-Fa-f]+")
 _DEC = re.compile(r"[0-9]{1,12}")
@@ -79,8 +156,9 @@ class DumpReceiver:
     missing() lists the byte ranges to ask for again. result() returns the bytes only when
     every byte arrived and the size and CRC-32 match what the board announced."""
 
-    def __init__(self, index):
+    def __init__(self, index, expect=None):
         self.index = index
+        self.expect = expect       # (size, crc32) from the file list, or None: the file must still be that one
         self.size = None
         self.crc32 = None
         self.data = None
@@ -103,6 +181,9 @@ class DumpReceiver:
                     self.rejected += 1
                 elif not 0 <= size <= MAX_FILE:
                     self.error = "the board announced a file of %d bytes; the limit is %d" % (size, MAX_FILE)
+                elif self.size is None and self.expect is not None and (size, crc) != self.expect:
+                    self.error = ("the file at this index is not the one that was listed (the board logs again "
+                                  "30 s after the last command, so its files can change): list the files again")
                 elif self.size is None:
                     self.size, self.crc32 = size, crc
                     self.data, self.have = bytearray(size), bytearray(size)

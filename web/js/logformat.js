@@ -4,11 +4,16 @@ import { crc16 } from './crc.js';
 
 export const RECORD_SIZE = 32;
 export const FORMAT_VERSION = 1;
-export const REC_DATA = 0, REC_HEADER = 1, REC_GPS = 2, REC_BOOT = 3;
+export const REC_DATA = 0, REC_HEADER = 1, REC_GPS = 2, REC_BOOT = 3, REC_TIME = 4;
 export const STATES = ['PAD', 'BOOST', 'COAST', 'DESCENT', 'LANDED'];
-export const FLAG_RESET = 0x01, FLAG_GPS_FIX = 0x02, FLAG_LOW_BATT = 0x04, FLAG_IMU_FAULT = 0x08;
+export const FLAG_RESET = 0x01, FLAG_GPS_FIX = 0x02, FLAG_LOW_BATT = 0x04, FLAG_IMU_FAULT = 0x08, FLAG_BARO_FAULT = 0x10;
+export const FLAG_NAMES = Object.freeze({
+  [FLAG_RESET]: 'reset', [FLAG_GPS_FIX]: 'gps_fix', [FLAG_LOW_BATT]: 'low_batt', [FLAG_IMU_FAULT]: 'imu_fault',
+  [FLAG_BARO_FAULT]: 'baro_fault',
+});
 export const AXES_SENSOR = 0, AXES_ROCKET = 1;
 export const NOT_IN_FLIGHT = 0xffffffff;
+export const ALT_UNKNOWN = -0x80000000; // GPS record alt_cm: the receiver sent no altitude
 export const SOURCE_SYNTHETIC = 0x01, SOURCE_LIVE = 0x02; // header source flags; 0 = a flight computer's log
 
 export const DEFAULT_HEADER = Object.freeze({
@@ -46,6 +51,14 @@ export function unpack(bytes, view, o) {
       since_launch_ms: view.getUint32(o + 8, true), pad_pressure_pa: view.getUint32(o + 12, true),
     };
   }
+  if (kind === REC_TIME) {
+    const t = {
+      type: 'time', offset: o, t_ms: view.getUint32(o, true), read_t_ms: view.getUint32(o + 4, true),
+      year: view.getUint16(o + 8, true), month: bytes[o + 10], day: bytes[o + 11], hour: bytes[o + 12],
+      minute: bytes[o + 13], second: bytes[o + 14], ms: view.getUint16(o + 16, true),
+    };
+    return timeOk(t) ? t : { type: 'corrupt', offset: o, why: 'time out of range' };
+  }
   if (kind === REC_HEADER) {
     if (String.fromCharCode(bytes[o], bytes[o + 1], bytes[o + 2], bytes[o + 3]) !== 'ARES') {
       return { type: 'corrupt', offset: o, why: 'magic' };
@@ -72,6 +85,23 @@ export function unpack(bytes, view, o) {
     return { type: 'corrupt', offset: o, why: 'header part ' + part };
   }
   return { type: 'corrupt', offset: o, why: 'type ' + kind };
+}
+
+function timeOk(t) {
+  return t.year >= 2000 && t.year <= 2099 && t.month >= 1 && t.month <= 12 && t.day >= 1 && t.day <= 31 &&
+    t.hour <= 23 && t.minute <= 59 && t.second <= 60 && t.ms <= 999;
+}
+
+/** A time record's UTC as ISO 8601 with milliseconds, for example 2031-05-04T13:07:59.250Z. */
+export function utcText(t) {
+  const p = (v, n) => String(v).padStart(n, '0');
+  return `${p(t.year, 4)}-${p(t.month, 2)}-${p(t.day, 2)}T${p(t.hour, 2)}:${p(t.minute, 2)}:${p(t.second, 2)}.${p(t.ms, 3)}Z`;
+}
+
+/** The UTC date (YYYY-MM-DD) of the first time record in a decoded log, or null. */
+export function firstUtcDate(log) {
+  const t = log.records.find((r) => r.type === 'time');
+  return t ? utcText(t).slice(0, 10) : null;
 }
 
 /**

@@ -1,0 +1,62 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import { RadioState, positionCell } from '../../web/js/radio.js';
+
+const ok = (seq, over = {}, extra = {}) => ({
+  rx_ms: seq * 1000, verdict: 'ok', rssi_dbm: -90.5, snr_db: 6.2, rejected: {}, lost: 0, receiver_restarts: 0,
+  position: null, gap: 0, restart: false,
+  packet: {
+    boot: 2, seq, state: 0, state_name: 'PAD', vbat_mv: 4012, sats: 7, self_test: 0, failed_checks: [],
+    flag_names: ['self_test_done', 'go'], ...over,
+  },
+  ...extra,
+});
+
+test('before the first position the panel says none; values come from packets that counted', () => {
+  const r = new RadioState();
+  r.feed(ok(1), 0);
+  const v = r.view(1500);
+  assert.equal(v.cells.position.text, 'none');
+  assert.equal(v.cells.state.text, 'PAD');
+  assert.equal(v.cells.test.text, 'pass');
+  assert.equal(v.cells.test.note, 'go');
+  assert.equal(v.cells.battery.text, '4.01 V');
+  assert.equal(v.cells.signal.text, '-90.5 dBm');
+  assert.match(v.cells.packets.note, /1 s ago/);
+});
+
+test('a reject is shown with its reason and changes nothing else', () => {
+  const r = new RadioState();
+  r.feed(ok(1, {}, { position: { lat_e7: 11, lon_e7: 22, age_s: 1, at_least: false } }), 0);
+  r.feed({ ...ok(2, { state_name: 'BOOST' }), verdict: 'tag', packet: undefined, rejected: { tag: 1 },
+    position: { lat_e7: 99, lon_e7: 99, age_s: 0, at_least: false } }, 100);
+  const v = r.view(200);
+  assert.equal(v.cells.reject.text, 'tag');
+  assert.match(v.cells.reject.note, /tag 1/);
+  assert.equal(v.cells.state.text, 'PAD');
+  assert.equal(v.cells.position.text, '0.000001, 0.000002');
+});
+
+test('a gap is said as a gap, a new boot as a restart', () => {
+  const r = new RadioState();
+  r.feed(ok(1), 0);
+  r.feed(ok(5, {}, { gap: 3, lost: 3 }), 10);
+  r.feed(ok(0, { boot: 3 }, { restart: true, lost: 3 }), 20);
+  const v = r.view(30);
+  assert.deepEqual(v.events.map((e) => e.text), ['gap: 3 packet(s) lost before seq 5', 'flight computer restarted (boot 3)']);
+  assert.equal(v.cells.packets.level, 'warn');
+  assert.match(v.cells.packets.note, /3 lost · boot 3/);
+});
+
+test('a failed self-test names its checks; the age grows and reads >= at 254 s', () => {
+  const r = new RadioState();
+  r.feed(ok(1, { failed_checks: ['imu_id', 'storage_low'], flag_names: ['self_test_done'] }), 0);
+  const v = r.view(0);
+  assert.equal(v.cells.test.text, 'imu_id, storage_low');
+  assert.equal(v.cells.test.note, 'no go');
+  const pos = { lat_e7: 12345, lon_e7: -1, age_s: 250, at_least: false }; // synthetic, near 0,0
+  assert.equal(positionCell(pos, 3).note, 'age 253 s');
+  assert.equal(positionCell(pos, 4).note, 'age >= 254 s');
+  assert.equal(positionCell({ ...pos, age_s: 5, at_least: true }, 0).note, 'age >= 5 s');
+});

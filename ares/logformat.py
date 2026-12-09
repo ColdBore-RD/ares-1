@@ -11,22 +11,26 @@ RECORD_SIZE = 32
 MAGIC = b"ARES"
 FORMAT_VERSION = 1
 
-REC_DATA, REC_HEADER, REC_GPS, REC_BOOT = 0, 1, 2, 3
-TYPE_NAMES = {REC_DATA: "data", REC_HEADER: "header", REC_GPS: "gps", REC_BOOT: "boot"}
+REC_DATA, REC_HEADER, REC_GPS, REC_BOOT, REC_TIME = 0, 1, 2, 3, 4
+TYPE_NAMES = {REC_DATA: "data", REC_HEADER: "header", REC_GPS: "gps", REC_BOOT: "boot", REC_TIME: "time"}
 
 STATES = ["PAD", "BOOST", "COAST", "DESCENT", "LANDED"]
-FLAG_RESET, FLAG_GPS_FIX, FLAG_LOW_BATT, FLAG_IMU_FAULT = 0x01, 0x02, 0x04, 0x08
+FLAG_RESET, FLAG_GPS_FIX, FLAG_LOW_BATT, FLAG_IMU_FAULT, FLAG_BARO_FAULT = 0x01, 0x02, 0x04, 0x08, 0x10
+FLAG_NAMES = {FLAG_RESET: "reset", FLAG_GPS_FIX: "gps_fix", FLAG_LOW_BATT: "low_batt",
+              FLAG_IMU_FAULT: "imu_fault", FLAG_BARO_FAULT: "baro_fault"}
 
 AXES_SENSOR, AXES_ROCKET = 0, 1
 SOURCE_SYNTHETIC, SOURCE_LIVE = 0x01, 0x02   # header source flags; 0 = a flight computer's log
 NOT_IN_FLIGHT = 0xFFFFFFFF
+ALT_UNKNOWN = -0x80000000                    # GPS record alt_cm: the receiver sent no altitude
 
 _DATA = struct.Struct("<IBBhhhhhhIhHHHH")
 _HEAD0 = struct.Struct("<4sBBBBBBHHHIHBBBBBBHH")
 _HEAD1 = struct.Struct("<4sBBBBhhhhhhIhHHH")
 _GPS = struct.Struct("<IiiiBBHHHHHHH")
 _BOOT = struct.Struct("<IBBHII12xHH")
-for _s in (_DATA, _HEAD0, _HEAD1, _GPS, _BOOT):
+_TIME = struct.Struct("<IIHBBBBBxH10xHH")
+for _s in (_DATA, _HEAD0, _HEAD1, _GPS, _BOOT, _TIME):
     assert _s.size == RECORD_SIZE
 
 
@@ -72,6 +76,32 @@ def pack_boot(t_ms, reset_reason, resumed_state, boot_count, since_launch_ms=NOT
                             since_launch_ms, pad_pressure_pa, REC_BOOT, 0))
 
 
+def pack_time(t_ms, read_t_ms, year, month, day, hour, minute, second, ms=0):
+    """The UTC time record (type 4): the GPS receiver's date and time at read_t_ms."""
+    return _seal(_TIME.pack(t_ms & 0xFFFFFFFF, read_t_ms & 0xFFFFFFFF, year, month, day, hour, minute,
+                            second, ms, REC_TIME, 0))
+
+
+def utc_text(r):
+    """A time record's UTC as ISO 8601 with milliseconds, for example 2031-05-04T13:07:59.250Z."""
+    return "%04d-%02d-%02dT%02d:%02d:%02d.%03dZ" % (r["year"], r["month"], r["day"], r["hour"],
+                                                     r["minute"], r["second"], r["ms"])
+
+
+def first_utc_date(log):
+    """The UTC date (YYYY-MM-DD) of the first time record in a decoded log, or None."""
+    for r in log["records"]:
+        if r["type"] == "time":
+            return utc_text(r)[:10]
+    return None
+
+
+def _time_ok(f):
+    year, month, day, hour, minute, second, ms = f[2:9]
+    return (2000 <= year <= 2099 and 1 <= month <= 12 and 1 <= day <= 31 and hour <= 23 and minute <= 59
+            and second <= 60 and ms <= 999)
+
+
 def unpack(rec, offset=0):
     """One 32-byte record as a dict. A record that fails its CRC, or has an unknown type or a
     bad header, comes back as {"type": "corrupt"}: its fields are never used."""
@@ -93,6 +123,12 @@ def unpack(rec, offset=0):
         return {"type": "boot", "offset": offset, "t_ms": f[0], "reset_reason": f[1],
                 "resumed_state": f[2], "boot_count": f[3], "since_launch_ms": f[4],
                 "pad_pressure_pa": f[5]}
+    if kind == REC_TIME:
+        f = _TIME.unpack(rec)
+        if not _time_ok(f):
+            return {"type": "corrupt", "offset": offset, "why": "time out of range"}
+        return {"type": "time", "offset": offset, "t_ms": f[0], "read_t_ms": f[1], "year": f[2],
+                "month": f[3], "day": f[4], "hour": f[5], "minute": f[6], "second": f[7], "ms": f[8]}
     if kind == REC_HEADER:
         if rec[:4] != MAGIC:
             return {"type": "corrupt", "offset": offset, "why": "magic"}

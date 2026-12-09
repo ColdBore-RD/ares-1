@@ -118,6 +118,29 @@ class Dump(unittest.TestCase):
         self.assertEqual(rx.result(), (DATA, None))
 
 
+class FileList(unittest.TestCase):
+    def test_a_file_line_with_marks(self):
+        self.assertEqual(pr.parse_file(["F", "2", "3815", "0a1B2c3D", "L", "N"]),
+                         {"index": 2, "size": 3815, "crc32": "0A1B2C3D", "launch": True, "downloaded": False})
+        self.assertEqual(pr.parse_file(["F", "0", "64", "00000000", "B", "D"])["downloaded"], True)
+
+    def test_the_older_line_leaves_the_marks_unknown(self):
+        f = pr.parse_file(["F", "0", "64", "00000000"])
+        self.assertIsNone(f["launch"])
+        self.assertIsNone(f["downloaded"])
+
+    def test_anything_else_is_not_a_file(self):
+        for bad in (["F", "0", "64"], ["F", "0", "64", "00000000", "L"], ["F", "0", "64", "00000000", "X", "N"],
+                    ["F", "0", "64", "00000000", "L", "Y"], ["F", "-1", "64", "00000000"],
+                    ["F", "0", "0x40", "00000000"], ["F", "0", "64", "1234"], ["B", "0", "64", "00000000"]):
+            self.assertIsNone(pr.parse_file(bad), bad)
+
+    def test_a_dump_of_another_file_than_the_listed_one_is_an_error(self):
+        rx = pr.DumpReceiver(0, expect=(64, 0x11111111))
+        rx.feed(["B", "0", "64", "22222222"])
+        self.assertIn("list the files again", rx.result()[1])
+
+
 class Strictness(unittest.TestCase):
     """Lines from the port are untrusted input."""
 
@@ -170,6 +193,41 @@ class Strictness(unittest.TestCase):
                 want.append((i, j - i))
                 i = j
             self.assertEqual(rx.missing(chunk), want)
+
+
+class FlightComputerStatusLines(unittest.TestCase):
+    """The flight sketch's P, Q, T and W lines (peregrine-1 firmware/flight/flight.ino)."""
+    P = "P,61000,PAD,0,1,9,4012,6100,0,3,1,download,3,5480,1,12,15,0,%s,1,57,0"
+
+    def test_p_line_fields(self):
+        p = pr.parse_pad((self.P % "16").split(","))
+        self.assertEqual((p["t_ms"], p["state"], p["log"], p["file"], p["free_kb"], p["arm_ok"]),
+                         (61000, "PAD", "download", 3, 5480, 1))
+        self.assertEqual((p["self_test"], p["go"], p["lora_sent"], p["gps_fix"], p["sats"]), (16, 1, 57, 1, 9))
+        self.assertEqual(pr.parse_pad((self.P % "-1").split(","))["self_test"], -1)   # pending
+
+    def test_p_line_refuses_what_it_cannot_read(self):
+        good = (self.P % "0").split(",")
+        self.assertIsNotNone(pr.parse_pad(good))
+        for bad in (good[:-1], good + ["0"], ["Q"] + good[1:], good[:2] + ["PAD!"] + good[3:],
+                    good[:5] + ["-1"] + good[6:], good[:18] + ["-2"] + good[19:], good[:18] + ["256"] + good[19:],
+                    good[:13] + ["5e3"] + good[14:]):
+            self.assertIsNone(pr.parse_pad(bad), bad)
+
+    def test_q_t_and_w_lines(self):
+        self.assertEqual(pr.parse_self_test(["Q", "2000", "17", "imu_id+gps"]),
+                         {"t_ms": 2000, "failed": 17, "text": "imu_id+gps"})
+        self.assertEqual(pr.parse_self_test(["Q", "2000", "0", "pass"])["text"], "pass")
+        self.assertIsNone(pr.parse_self_test(["Q", "2000", "0", "pass", "x"]))
+        self.assertIsNone(pr.parse_self_test(["Q", "2000", "300", "pass"]))
+        self.assertEqual(pr.parse_transition(["T", "PAD", "BOOST", "61230", "-3"]),
+                         {"from": "PAD", "to": "BOOST", "t_ms": 61230, "agl_m": -0.3})
+        self.assertIsNone(pr.parse_transition(["T", "PAD", "BOOST", "61230"]))
+        # the warning text holds a comma: it is the rest of the line, not cut at the comma
+        w = pr.parse_warning("W,storage,1 file(s) kept; download them, or logging stops".split(","))
+        self.assertEqual(w, {"topic": "storage", "text": "1 file(s) kept; download them, or logging stops"})
+        self.assertIsNone(pr.parse_warning(["W", "storage"]))
+        self.assertIsNone(pr.parse_warning(["W", "storage", "bell\x07"]))
 
 
 if __name__ == "__main__":

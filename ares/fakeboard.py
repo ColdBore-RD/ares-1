@@ -3,6 +3,8 @@ docs/usb-protocol.md through the same calls the helper makes on a real serial po
 
 It streams IMU lines at about 104 Hz for a board that someone tilts by hand (a fixed
 script of movements), and it serves one stored flight log to the `list` and `dump` commands.
+With `files` it stands in for a flight computer that keeps several logs: `list` marks each
+file as a launch or not and as downloaded or not, and `ack` sets the downloaded mark.
 Everything it sends is synthetic.
 """
 import math
@@ -48,14 +50,23 @@ class FakeBoard:
     """Has the few serial-port methods the helper uses: read, write, close."""
 
     def __init__(self, vehicle, log=b"", clock=time.monotonic, seed=7, sketch="demo_board",
-                 damage_every=0, stream=True):
+                 damage_every=0, stream=True, files=None, pad=False):
         self.vehicle = vehicle
+        # `files`: [(bytes, launch)] with the newest first, for a board that keeps marks.
+        self.marks = files is not None
+        self.files = ([{"data": bytes(d), "launch": bool(launch), "downloaded": False} for d, launch in files]
+                      if self.marks else [{"data": bytes(log)}] if log else [])
+        self.acks = []                       # (index, crc text, accepted) of every ack command
         self.log = bytes(log)
         self.clock = clock
         self.rng = random.Random(seed)
         self.sketch = sketch
         self.damage_every = damage_every     # for tests: spoil every n-th line
         self.stream = stream
+        # `pad`: the status lines of the peregrine-1 flight sketch (P once a second; Q, T and W once),
+        # with a failed GPS check and a log in download mode, so that every warning has something to show.
+        self.pad = pad
+        self.pad_sent = 0                    # P lines produced so far
         self.t0 = clock()
         self.sent = 0                        # samples produced so far
         self.out = bytearray()
@@ -103,34 +114,68 @@ class FakeBoard:
             return
         if parts[0] == "info":
             self._send("A,%s,1,odr=104,afs=32,gfs=2000,frame=sensor,files=%d,synthetic=1"
-                       % (self.sketch, 1 if self.log else 0))
+                       % (self.sketch, len(self.files)))
         elif parts[0] == "list":
-            if self.log:
-                self._send("F,0,%d,%08X" % (len(self.log), crc32(self.log)))
+            for i, f in enumerate(self.files):
+                body = "F,%d,%d,%08X" % (i, len(f["data"]), crc32(f["data"]))
+                if self.marks:
+                    body += ",%s,%s" % ("L" if f["launch"] else "B", "D" if f["downloaded"] else "N")
+                self._send(body)
             self._send("K,list")
+        elif parts[0] == "ack" and self.marks:
+            try:
+                index, crc = int(parts[1]), int(parts[2], 16)
+            except (IndexError, ValueError):
+                return self._send("X,badarg,ack takes an index and a CRC-32 in hex")
+            if not 0 <= index < len(self.files):
+                self.acks.append((index, parts[2], False))
+                return self._send("X,nofile,no such file")
+            ok = crc == crc32(self.files[index]["data"])
+            self.acks.append((index, parts[2], ok))
+            if not ok:
+                return self._send("X,crc,the CRC is not this file's: not marked downloaded")
+            self.files[index]["downloaded"] = True
+            self._send("A,ack,%d,ok" % index)
         elif parts[0] == "dump":
             try:
                 if len(parts) not in (2, 4):
                     raise ValueError("dump <index> or dump <index> <offset> <length>")
                 index = int(parts[1])
                 start = int(parts[2]) if len(parts) == 4 else 0
-                length = int(parts[3]) if len(parts) == 4 else len(self.log)
+                if not 0 <= index < len(self.files):
+                    return self._send("X,nofile,no such file")
+                log = self.files[index]["data"]
+                length = int(parts[3]) if len(parts) == 4 else len(log)
             except ValueError:
                 return self._send("X,badarg,dump takes numbers")
-            if index != 0 or not self.log:
-                return self._send("X,nofile,no such file")
-            if start < 0 or length < 0 or start + length > len(self.log):
+            if start < 0 or length < 0 or start + length > len(log):
                 return self._send("X,range,outside the file")
-            self._send("B,0,%d,%08X" % (len(self.log), crc32(self.log)))
+            self._send("B,%d,%d,%08X" % (index, len(log), crc32(log)))
             for off in range(start, start + length, 32):
-                chunk = self.log[off:min(off + 32, start + length)]
+                chunk = log[off:min(off + 32, start + length)]
                 self._send("D,%08X,%s" % (off, chunk.hex().upper()))
-            self._send("E,0,%d" % len(self.log))
+            self._send("E,%d,%d" % (index, len(log)))
         else:
             self._send("X,unknown,unknown command")
 
+    def _produce_pad(self):
+        due = int(self.clock() - self.t0) + 1          # one P line at once, then one a second
+        while self.pad_sent < due:
+            n = self.pad_sent
+            t_ms = n * 1000
+            if n == 0:
+                self._send("T,BOOT,PAD,%d,0" % t_ms)
+                self._send("W,storage,1 undownloaded launch file(s) kept; download them, or logging stops when flash fills")
+            if n == 2:
+                self._send("Q,%d,16,gps" % t_ms)       # 0x10: no GPS fix yet
+            self._send("P,%d,PAD,0,0,0,4012,%d,0,0,1,download,3,5480,1,12,15,0,%d,0,%d,0"
+                       % (t_ms, 100 * n, -1 if n < 2 else 16, n))
+            self.pad_sent += 1
+
     def _produce(self):
-        """Queue the IMU lines that are due by now."""
+        """Queue the IMU lines (and the status lines of a `pad` board) that are due by now."""
+        if self.pad:
+            self._produce_pad()
         if not self.stream:
             return
         due = int((self.clock() - self.t0) * RATE_HZ)

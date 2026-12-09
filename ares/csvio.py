@@ -13,7 +13,8 @@ COLUMNS = ["type", "offset", "t_ms", "seq", "state", "flags",
            "pressure_pa", "temp_c", "vbat_v",
            "accel_x_g", "accel_y_g", "accel_z_g", "gyro_x_dps", "gyro_y_dps", "gyro_z_dps",
            "lat_deg", "lon_deg", "gps_alt_m", "sats", "fix", "hdop", "speed_m_s", "course_deg",
-           "reset_reason", "resumed_state", "boot_count", "since_launch_ms", "pad_pressure_pa"]
+           "reset_reason", "resumed_state", "boot_count", "since_launch_ms", "pad_pressure_pa",
+           "utc", "utc_read_t_ms"]
 HEADER_KEYS = ["format_version", "fw", "flight_id", "imu_odr_hz", "accel_ug_per_lsb",
                "gyro_udps_per_lsb", "log_rate_hz", "slow_rate_hz", "axes_frame", "baro_osr_p",
                "baro_iir", "baro_rate_hz", "source_flags", "accel_offset", "gyro_offset", "pad_pressure_pa",
@@ -59,7 +60,8 @@ def to_csv(log, vehicle, source=""):
                        gyro_y_dps="%.3f" % (g[1] * g_scale), gyro_z_dps="%.3f" % (g[2] * g_scale))
         elif r["type"] == "gps":
             row.update(t_ms=r["t_ms"], seq=r["seq"], lat_deg="%.7f" % (r["lat_e7"] / 1e7),
-                       lon_deg="%.7f" % (r["lon_e7"] / 1e7), gps_alt_m="%.2f" % (r["alt_cm"] / 100),
+                       lon_deg="%.7f" % (r["lon_e7"] / 1e7),
+                       gps_alt_m="" if r["alt_cm"] == lf.ALT_UNKNOWN else "%.2f" % (r["alt_cm"] / 100),
                        sats=r["sats"], fix=r["fix"], hdop="%.2f" % (r["hdop_x100"] / 100),
                        speed_m_s="%.2f" % (r["speed_cm_s"] / 100),
                        course_deg="%.2f" % (r["course_cdeg"] / 100))
@@ -67,6 +69,8 @@ def to_csv(log, vehicle, source=""):
             row.update(t_ms=r["t_ms"], reset_reason=r["reset_reason"],
                        resumed_state=r["resumed_state"], boot_count=r["boot_count"],
                        since_launch_ms=r["since_launch_ms"], pad_pressure_pa=r["pad_pressure_pa"])
+        elif r["type"] == "time":
+            row.update(t_ms=r["t_ms"], utc=lf.utc_text(r), utc_read_t_ms=r["read_t_ms"])
         elif r["type"] == "header":
             continue  # the header is in the "# header." lines
         out.write(",".join(str(row[c]) for c in COLUMNS) + "\n")

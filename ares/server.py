@@ -161,6 +161,9 @@ def make_handler(app, port):
                 if path == "/api/download":
                     app.session.request_download(int(body.get("index", 0)))
                     return self._json({"ok": True})
+                if path == "/api/list":
+                    app.session.request_list()
+                    return self._json({"ok": True})
                 if path == "/api/record":
                     if not isinstance(body.get("on"), bool):
                         raise ValueError("on must be true or false")
@@ -213,7 +216,8 @@ def build(port=8765, demo=False, allow=None, ports=None, opener=None, data_dir=D
         log = demo_log.read_bytes() if demo_log.is_file() else b""
         allow = boards.Allowlist([{"serial": "DEMO00", "label": "simulated board"}])
         ports = lambda: [("demo", "DEMO00")]
-        opener = lambda device: fakeboard.FakeBoard(veh, log)
+        # the demo log counts as a launch file, so the list shows the marks and a download is acknowledged
+        opener = lambda device: fakeboard.FakeBoard(veh, log, files=[(log, True)] if log else None)
     else:
         allow = allow if allow is not None else boards.Allowlist.load()
         ports = ports or boards.system_ports

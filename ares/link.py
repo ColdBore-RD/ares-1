@@ -1,7 +1,9 @@
 """The serial session: one thread that owns the USB port of one allowlisted board.
 
-It reads protocol lines, hands IMU samples to the event hub in small batches, runs a
-download when asked, records a live session when asked, and keeps one honest status.
+It reads protocol lines, hands IMU samples to the event hub in small batches, lists the
+stored files and runs a download when asked, records a live session when asked, and keeps
+one honest status. It sends `list`, `dump` and `ack` only when asked: on a flight computer
+those commands pause the flight log.
 When the board goes away the status says so at once: old values are never presented as live.
 """
 import datetime
@@ -10,11 +12,18 @@ import queue
 import threading
 import time
 
-from . import boards, csvio, logformat as lf, protocol as pr
+from . import boards, csvio, logformat as lf, lora, protocol as pr
+from .crc import crc32
 
 SILENT_AFTER_S = 0.5       # no valid sample for this long: the stream is called silent
 BATCH_S = 0.03             # samples are sent to the page about 30 times per second
 DUMP_QUIET_S = 1.0         # a dump with no line for this long is treated as ended
+LIST_WAIT_S = 15.0         # a list with no line for this long is asked for again (the board computes each CRC-32 first)
+LIST_TRIES = 4             # a list is shown only when it is proven whole (see _list_end); else it is asked for again
+ACK_WAIT_S = 2.0           # an ack with no answer for this long is sent again
+ACK_TRIES = 3              # after that the file is reported as not marked
+ACK_REFUSALS = ("badarg", "nofile", "crc", "flags", "busy", "unknown")   # the `X` lines that answer an ack
+PAD_LINES = {"P": pr.parse_pad, "Q": pr.parse_self_test, "T": pr.parse_transition, "W": pr.parse_warning}
 
 
 def open_port(device):
@@ -73,16 +82,31 @@ def unique_path(folder, stem, suffix, also=()):
         n += 1
 
 
-def save_download(data_dir, data, vehicle, stamp=None, prefix="flight"):
-    """Write a downloaded log as new .bin and .csv files. Existing files are never replaced.
-    Returns (bin path, csv path, decoded log)."""
+def log_name(log, data, vehicle_id):
+    """The name stem of a downloaded log: <date>_<vehicle>_f<flight_id>_<crc32 hex8>. The date is the
+    GPS UTC date of the log's first time record (the board has no clock); a log without one has no
+    date part, and one without a header has "fx" for the flight. The CRC-32 lets a later check prove
+    the file unchanged."""
+    flight = log["header"].get("flight_id")
+    stem = "%s_%s_%08X" % (vehicle_id, "fx" if flight is None else "f%d" % flight, crc32(data))
+    date = lf.first_utc_date(log)
+    return "%s_%s" % (date, stem) if date else stem
+
+
+def save_download(data_dir, data, vehicle):
+    """Write a downloaded log as new .bin and .csv files named by log_name. Existing files are never
+    replaced: the same bytes under that name already are this download (kept as they are); other
+    bytes there make a new name (-2, -3...). Returns (bin path, csv path, decoded log)."""
     data_dir = pathlib.Path(data_dir)
     data_dir.mkdir(parents=True, exist_ok=True)
-    stamp = stamp or datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-    bin_path = unique_path(data_dir, "%s-%s" % (prefix, stamp), ".bin", also=(".csv",))
+    log = lf.decode(data)
+    stem = log_name(log, data, vehicle.id)
+    same = data_dir / (stem + ".bin")
+    if same.exists() and same.read_bytes() == data and same.with_suffix(".csv").exists():
+        return same, same.with_suffix(".csv"), log
+    bin_path = unique_path(data_dir, stem, ".bin", also=(".csv",))
     with open(bin_path, "xb") as f:               # "x": fail instead of overwriting
         f.write(data)
-    log = lf.decode(data)
     csv_path = bin_path.with_suffix(".csv")
     with open(csv_path, "x", encoding="utf-8", newline="\n") as f:
         f.write(csvio.to_csv(log, vehicle, bin_path.name))
@@ -101,6 +125,7 @@ class Session(threading.Thread):
         self._stop_evt = threading.Event()
         self._target = None            # allowlist entry to hold open, or None
         self._dl_request = None
+        self._ls_request = False
         self._rec_request = None
         self._status = {"link": "idle", "message": "Not connected.", "board": None}
         self._reset_counters()
@@ -124,6 +149,13 @@ class Session(threading.Thread):
                 raise boards.Refused("no board is connected")
             self._dl_request = int(index)
 
+    def request_list(self):
+        """Ask the board which files it holds. The answer arrives as a "files" event."""
+        with self._lock:
+            if self._status["link"] not in ("streaming", "silent"):
+                raise boards.Refused("no board is connected")
+            self._ls_request = True
+
     def record(self, on):
         with self._lock:
             self._rec_request = bool(on)
@@ -146,7 +178,11 @@ class Session(threading.Thread):
         self._rate_ref = None
         self._batch = []
         self._dl = None
+        self._ls = None                # a list in progress
+        self._ack = None               # an ack waiting for its answer
+        self._files = {}               # the last file list of this connection, by index
         self._rec = None
+        self.radio = lora.Tracker(None)   # a receiver's packets: counted per connection
 
     def _set(self, link, message, **extra):
         with self._lock:
@@ -209,6 +245,7 @@ class Session(threading.Thread):
                 self._set("error", "Stopped after an internal error (%s). Connect again." % type(e).__name__)
                 self._stop_evt.wait(1.0)
             finally:
+                self._drop_pending()
                 self._close_recording()
                 self.rate_hz = self.imu = None      # values of a closed port are not current
                 try:
@@ -227,8 +264,19 @@ class Session(threading.Thread):
                 if self._target is not entry:
                     return
                 dl_request, self._dl_request = self._dl_request, None
+                ls_request, self._ls_request = self._ls_request, False
                 rec_request, self._rec_request = self._rec_request, None
-            if dl_request is not None and self._dl is None:
+            busy = self._dl is not None or self._ls is not None or self._ack is not None
+            if ls_request and busy:
+                self.hub.publish("files", {"state": "error", "message": "Busy with the board: try again."})
+            elif ls_request:
+                self._ls = {"files": [], "at": self.clock(), "prev": None, "tries": 1, "again": False,
+                            "heard": False, "count": False}
+                port.write(b"list\n")
+                busy = True
+            if dl_request is not None and busy:
+                self.hub.publish("download", {"state": "error", "message": "Busy with the board: try again."})
+            elif dl_request is not None:
                 self._start_download(port, dl_request)
             if rec_request is not None:
                 self._start_recording() if rec_request else self._close_recording()
@@ -245,6 +293,26 @@ class Session(threading.Thread):
                     self._line(line, now)
             if self._dl is not None:
                 self._download_step(port, now)
+            ls = self._ls
+            if ls is not None and (ls["again"] or now - ls["at"] > LIST_WAIT_S):
+                if ls["tries"] < LIST_TRIES:
+                    ls.update(files=[], at=now, tries=ls["tries"] + 1, again=False, count=False)
+                    port.write(b"list\n")
+                else:
+                    self._ls = None
+                    self.hub.publish("files", {"state": "error", "message": (
+                        "The file list arrived damaged each time: nothing is shown. Try again." if ls["heard"]
+                        else "The board did not answer the list command.")})
+            elif ls is not None and ls["count"] == "ask":
+                ls["count"] = "wait"                # the list ended: ask the board how many files it holds
+                port.write(b"info\n")
+            ack = self._ack
+            if ack is not None and now - ack["at"] > ACK_WAIT_S:
+                if ack["tries"] < ACK_TRIES:
+                    ack.update(at=now, tries=ack["tries"] + 1)
+                    port.write(ack["command"])
+                else:
+                    self._end_ack("none", "The board did not answer: it may not have marked the file as downloaded.")
             if self._batch and now - last_pub >= BATCH_S:
                 self.hub.publish("samples", {"s": self._batch})
                 self._batch, last_pub = [], now
@@ -255,7 +323,9 @@ class Session(threading.Thread):
                     self._set("downloading", "Downloading the flight log.")
                 elif since > SILENT_AFTER_S:
                     self.rate_hz = None
-                    if self.info and "odr" not in self.info:   # a sketch with no IMU stream
+                    if self.radio.last_rx_ms is not None:     # a ground receiver: its lines are LoRa frames
+                        self._set("silent", "Connected to a LoRa receiver. It sends no IMU samples.")
+                    elif self.info and "odr" not in self.info:   # a sketch with no IMU stream
                         self._set("silent", "Connected. This firmware sends no live samples.")
                     else:
                         self._set("silent", "Connected, but the board sends no valid samples.")
@@ -294,19 +364,65 @@ class Session(threading.Thread):
             self._batch.append([seq, t_us, *acc, *gyr, temp])
             if self._rec:
                 self._record_sample(seq, t_us, acc, gyr, temp)
+        elif kind == "A" and len(fields) >= 2 and fields[1] == "ack":
+            # the answer to `ack`, not an info line
+            if self._ack is not None and fields[2:] == [str(self._ack["index"]), "ok"]:
+                self._end_ack("marked", "The board marked the file as downloaded.")
         elif kind == "A":
-            self.info = pr.parse_info(fields) or self.info
+            info = pr.parse_info(fields)
+            self.info = info or self.info
+            if info is not None and self._ls is not None and self._ls["count"] == "wait":
+                self._list_end(info, now)
+        elif kind == "F" and self._ls is not None:
+            entry = pr.parse_file(fields)
+            if entry is None:
+                self.bad_lines += 1
+            else:
+                self._ls["files"].append(entry)
+                self._ls["at"] = now
+                self._ls["heard"] = True
+        elif kind == "K" and self._ls is not None and fields[1:] == ["list"]:
+            ls = self._ls
+            ls["heard"] = True
+            if [f["index"] for f in ls["files"]] != list(range(len(ls["files"]))):
+                ls["again"] = True                  # a file line is missing in the middle
+            else:
+                ls["count"], ls["at"] = "ask", now
+        elif kind == "X" and self._ls is not None:
+            self._ls = None
+            self.hub.publish("files", {"state": "error",
+                                       "message": "The board refused the list command: %s." % ",".join(fields[1:])})
+        elif kind == "X" and self._ack is not None and self._dl is None and fields[1:2] and fields[1] in ACK_REFUSALS:
+            self._end_ack("refused", "The board did not mark the file as downloaded (%s)." % ",".join(fields[1:]))
         elif kind == "S" and len(fields) >= 3:
             self.imu = {"0": "ok", "1": "not found", "2": "fault"}.get(fields[2], fields[2])
+        elif kind == "L":
+            # A ground receiver's line for one LoRa frame (ares/lora.py). The laptop holds no key: it
+            rx = lora.parse_fields(fields)
+            if rx is None:
+                self.bad_lines += 1
+            else:
+                packet, reason = self.radio.feed(rx)
+                self.hub.publish("radio", self.radio.event(rx, packet, reason))
+        elif kind in PAD_LINES:
+            # The flight computer's own status: passed on as it came, each line on its own. The page
+            # decides what is current (a value with no new `P` line for a while is stale, not kept).
+            value = PAD_LINES[kind](fields)
+            if value is None:
+                self.bad_lines += 1
+            else:
+                self.hub.publish("pad", {"kind": kind, **value})
         if self._dl is not None and kind in ("B", "D", "E", "X"):
             self._dl["rx"].feed(fields)
             self._dl["last"] = now
 
     # ---- download ----
     def _start_download(self, port, index):
-        self._dl = {"rx": pr.DumpReceiver(index), "index": index, "last": self.clock(), "stuck": 0,
+        listed = self._files.get(index)
+        expect = (listed["size"], int(listed["crc32"], 16)) if listed else None
+        self._dl = {"rx": pr.DumpReceiver(index, expect), "index": index, "last": self.clock(), "stuck": 0,
                     "left": None, "progress": 0.0, "want_ends": 1}
-        self.hub.publish("download", {"state": "running", "received": 0, "size": None})
+        self.hub.publish("download", {"state": "running", "index": index, "received": 0, "size": None})
         port.write(b"dump %d\n" % index)
 
     def _download_step(self, port, now):
@@ -341,10 +457,54 @@ class Session(threading.Thread):
             self.hub.publish("download", {"state": "error", "message": "Cannot write the files: %s" % e})
             return
         bad = sum(1 for r in log["records"] if r["type"] == "corrupt")
+        # Every byte arrived, the CRC-32 matched and the files are written: tell the board, so
+        # that it knows this file is safe on the laptop. Only now, and only with that CRC.
+        command = b"ack %d %08X\n" % (dl["index"], rx.crc32)
+        self._ack = {"index": dl["index"], "at": now, "tries": 1, "command": command}
+        port.write(command)
         self.hub.publish("download", {
-            "state": "done", "bin": bin_path.name, "csv": csv_path.name, "bytes": len(data),
+            "state": "done", "index": dl["index"], "bin": bin_path.name, "csv": csv_path.name, "bytes": len(data),
             "records": len(log["records"]), "failed_checks": bad, "lines": rx.lines,
             "repeated_lines": rx.duplicates, "synthetic": self.synthetic})
+
+    def _list_end(self, info, now):
+        """Decide whether the list just received is whole. A line that failed its checksum is
+        dropped, so an answer could lack a file, and a missing file must never go unnoticed.
+        The indexes already run 0, 1, 2 ... without a hole. The board's `info` line says how
+        many files it holds (`files=`): the list is shown when the count is the same. A
+        firmware without that count is asked twice, and both answers must be equal."""
+        ls = self._ls
+        files = ls["files"]
+        try:
+            whole = int(info["files"]) == len(files) if "files" in info else ls["prev"] == files
+        except ValueError:
+            whole = False
+        if whole:
+            self._ls = None
+            self._files = {f["index"]: f for f in files}
+            self.hub.publish("files", {"state": "done", "files": files})
+        else:
+            ls["prev"], ls["again"] = files, True
+
+    def _drop_pending(self):
+        """The port closed with a command unanswered: say so, so that the page is not left waiting."""
+        if self._dl is not None:
+            self._dl = None
+            self.hub.publish("download", {"state": "error",
+                                          "message": "Download failed: the connection to the board ended."})
+        if self._ls is not None:
+            self._ls = None
+            self.hub.publish("files", {"state": "error",
+                                       "message": "The connection to the board ended before the file list arrived."})
+        if self._ack is not None:
+            self._end_ack("none", "The connection to the board ended before it answered: "
+                                  "it may not have marked the file as downloaded.")
+
+    def _end_ack(self, state, message):
+        ack, self._ack = self._ack, None
+        if state == "marked" and ack["index"] in self._files:
+            self._files[ack["index"]]["downloaded"] = True
+        self.hub.publish("ack", {"state": state, "index": ack["index"], "message": message})
 
     # ---- recording a live session ----
     def _start_recording(self):

@@ -1,0 +1,167 @@
+"""The radio path: the receiver's line and the packet in it (ares/lora.py)."""
+import pathlib
+import struct
+import unittest
+
+from ares import lora, protocol as pr
+
+FIXTURES = pathlib.Path(__file__).parent / "fixtures"
+TEST_KEY = bytes([0x5A]) * 32          # the flight firmware's public test key: it authenticates nothing
+OTHER_KEY = bytes([0x33]) * 32
+
+
+def frame(key=TEST_KEY, **fields):
+    v = dict(type=1, boot=3, seq=0, state=0, lat_e7=0, lon_e7=0, gps_alt_m=0, baro_agl_m=0, sats=0, vbat_mv=0,
+             flags=0, self_test=0, fix_age_s=255)
+    v.update(fields)
+    body = struct.pack("<BHHBiihhBHBBB", *[v[k] for k in lora.FIELDS])
+    import hashlib
+    import hmac
+    return body + hmac.new(key, body, hashlib.sha256).digest()[:8]
+
+
+def line(data, verdict="ok", rx_ms=1000, rssi_x10=-900, snr_x10=50):
+    return pr.frame("L,%d,%s,%d,%d,%s" % (rx_ms, verdict, rssi_x10, snr_x10, data.hex().upper()))
+
+
+class FirmwareFixture(unittest.TestCase):
+    """Lines written by the flight firmware's own receiver code, and what its tracker made of them."""
+
+    def canon(self, key):
+        tracker = lora.Tracker(key)
+        out = []
+        for text in (FIXTURES / "rx-lines.txt").read_text("ascii").splitlines():
+            rx = lora.parse_line(text)
+            self.assertIsNotNone(rx, text)
+            packet, reason = tracker.feed(rx)
+            row = [reason or "ok", str(rx["rx_ms"]), str(rx["rssi_x10"]), str(rx["snr_x10"]), str(len(rx["frame"]))]
+            if packet:
+                row += [str(packet[k]) for k in lora.FIELDS[1:10]]
+                row += ["+".join(lora.bit_names(packet["flags"], lora.FLAG_NAMES)) or "-",
+                        "+".join(lora.bit_names(packet["self_test"], lora.CHECK_NAMES)) or "-",
+                        str(packet["fix_age_s"])]
+            shown = tracker.shown(rx["rx_ms"])
+            row.append("shown=none" if shown is None else "shown=%d,%d,%s%d" % (
+                shown["lat_e7"], shown["lon_e7"], ">=" if shown["at_least"] else "", shown["age_s"]))
+            out.append("|".join(row))
+        return out
+
+    def test_every_line_reads_as_the_firmware_read_it(self):
+        want = (FIXTURES / "rx-lines.expect.txt").read_text("ascii").splitlines()
+        self.assertEqual(len(want), 10)
+        self.assertEqual(self.canon(TEST_KEY), want)          # the tag checked here again
+        self.assertEqual(self.canon(None), want)              # the receiver's verdict trusted
+
+
+class Rules(unittest.TestCase):
+    def test_every_bit_has_a_name(self):
+        self.assertEqual(lora.bit_names(0xFF, lora.CHECK_NAMES),
+                         ["imu_id", "imu_1g", "baro_id", "baro_kpa", "gps", "lora", "storage_low", "battery_low"])
+        self.assertEqual(lora.bit_names(0xFF, lora.FLAG_NAMES),
+                         ["gps_fix", "low_batt", "self_test_done", "go", "bit4", "bit5", "bit6", "bit7"])
+        self.assertEqual(lora.bit_names(0, lora.FLAG_NAMES), [])
+
+    def test_a_damaged_or_malformed_line_is_not_read(self):
+        good = line(frame())
+        self.assertIsNotNone(lora.parse_line(good))
+        self.assertIsNone(lora.parse_line(good.replace("L,1000", "L,1001")))          # checksum
+        for body in ("L,1000,ok,-900,50", "L,1000,fine,-900,50,00", "L,-1,ok,-900,50,00", "L,1000,ok,-9x,50,00",
+                     "L,1000,ok,-900,50,0", "L,1000,ok,-900,50,zz", "M,1000,ok,-900,50,00",
+                     "L,1000,ok,-900,50," + "00" * 65):
+            self.assertIsNone(lora.parse_line(pr.frame(body)), body)
+
+    def test_no_position_before_a_packet_carried_one(self):
+        t = lora.Tracker(TEST_KEY)
+        packet, reason = t.feed(lora.parse_line(line(frame(seq=1, fix_age_s=255))))
+        self.assertIsNone(reason)
+        self.assertEqual(packet["seq"], 1)
+        self.assertIsNone(t.shown(5000))                      # lat 0, lon 0 in the packet are not a position
+
+    def test_a_bad_tag_shows_nothing_even_when_the_receiver_said_ok(self):
+        t = lora.Tracker(TEST_KEY)
+        forged = frame(key=OTHER_KEY, seq=1, lat_e7=1234, lon_e7=5678, fix_age_s=0)
+        self.assertEqual(t.feed(lora.parse_line(line(forged))), (None, "tag"))
+        self.assertIsNone(t.shown(2000))
+        self.assertEqual(t.rejected, {"tag": 1})
+        good = frame(seq=1, lat_e7=11, lon_e7=22, fix_age_s=0)
+        self.assertIsNone(t.feed(lora.parse_line(line(good)))[1])     # the forged frame did not move the counter
+        self.assertEqual(t.shown(1000)["lat_e7"], 11)
+
+    def test_a_rejected_line_changes_nothing(self):
+        t = lora.Tracker()
+        t.feed(lora.parse_line(line(frame(seq=5, lat_e7=11, lon_e7=22, fix_age_s=3), rx_ms=1000)))
+        for verdict in ("tag", "replay", "length", "type", "radio"):
+            other = frame(seq=9, lat_e7=99, lon_e7=99, fix_age_s=0)
+            self.assertEqual(t.feed(lora.parse_line(line(other, verdict=verdict, rx_ms=2000))), (None, verdict))
+        self.assertEqual(t.feed(lora.parse_line(line(frame(seq=5, lat_e7=77, fix_age_s=0), rx_ms=3000)))[1], "replay")
+        self.assertEqual(t.feed(lora.parse_line(line(frame()[:31], rx_ms=3000)))[1], "length")
+        self.assertEqual(t.feed(lora.parse_line(line(frame(type=2), rx_ms=3000)))[1], "type")
+        shown = t.shown(4000)
+        self.assertEqual((shown["lat_e7"], shown["lon_e7"], shown["age_s"], shown["at_least"]), (11, 22, 6, False))
+
+    def test_an_old_fix_is_shown_with_its_age_as_a_lower_bound(self):
+        t = lora.Tracker()
+        t.feed(lora.parse_line(line(frame(seq=1, lat_e7=11, lon_e7=22, fix_age_s=254), rx_ms=1000)))
+        shown = t.shown(11000)
+        self.assertEqual((shown["age_s"], shown["at_least"]), (264, True))
+        # a later packet with no position does not clear or renew the old one: it only grows older
+        t.feed(lora.parse_line(line(frame(boot=4, seq=0, fix_age_s=255), rx_ms=20000)))
+        self.assertEqual(t.shown(21000)["age_s"], 274)
+
+    def test_a_receiver_restart_never_makes_a_position_look_newer(self):
+        t = lora.Tracker()
+        t.feed(lora.parse_line(line(frame(seq=1, lat_e7=11, lon_e7=22, fix_age_s=2), rx_ms=60000)))
+        t.feed(lora.parse_line(line(frame(seq=2, fix_age_s=255), rx_ms=90000)))      # 30 s later, no new fix
+        self.assertEqual((t.shown(90000)["age_s"], t.shown(90000)["at_least"]), (32, False))
+        # the receiver restarts: its clock starts again, and the flight computer's counter goes on
+        packet, reason = t.feed(lora.parse_line(line(frame(seq=3, fix_age_s=255), rx_ms=1500)))
+        self.assertIsNone(reason)
+        self.assertEqual(packet["seq"], 3)
+        self.assertEqual(t.receiver_restarts, 1)
+        shown = t.shown(4500)
+        self.assertEqual((shown["lat_e7"], shown["age_s"], shown["at_least"]), (11, 35, True))
+        # a rejected line after a restart moves the clock too, and still changes nothing else
+        t = lora.Tracker()
+        t.feed(lora.parse_line(line(frame(seq=1, lat_e7=11, lon_e7=22, fix_age_s=0), rx_ms=50000)))
+        t.feed(lora.parse_line(line(frame(seq=9), verdict="tag", rx_ms=100)))
+        self.assertEqual((t.shown(100)["age_s"], t.shown(100)["at_least"], t.counter), (0, True, 3 << 16 | 1))
+        # a new fix after the restart is exact again
+        t.feed(lora.parse_line(line(frame(seq=2, lat_e7=33, lon_e7=44, fix_age_s=1), rx_ms=2000)))
+        self.assertEqual((t.shown(3000)["lat_e7"], t.shown(3000)["age_s"], t.shown(3000)["at_least"]), (33, 2, False))
+
+    def test_a_restart_of_the_flight_computer_is_accepted_and_its_old_frames_are_not(self):
+        t = lora.Tracker()
+        self.assertIsNone(t.feed(lora.parse_line(line(frame(boot=3, seq=40000))))[1])
+        self.assertIsNone(t.feed(lora.parse_line(line(frame(boot=4, seq=0))))[1])
+        self.assertEqual(t.feed(lora.parse_line(line(frame(boot=3, seq=50000))))[1], "replay")
+
+
+class PageEvent(unittest.TestCase):
+    """What the page gets for each line: a gap as a gap, a restart as a restart."""
+
+    def feed(self, t, data, verdict="ok"):
+        rx = lora.parse_line(line(data, verdict))
+        return t.event(rx, *t.feed(rx))
+
+    def test_gap_restart_and_reject(self):
+        t = lora.Tracker()
+        e = self.feed(t, frame(boot=3, seq=10, state=4, self_test=0x11, flags=0x0D, vbat_mv=3900))
+        self.assertEqual((e["verdict"], e["gap"], e["restart"], e["lost"]), ("ok", 0, False, 0))
+        self.assertEqual(e["packet"]["state_name"], "LANDED")
+        self.assertEqual(e["packet"]["failed_checks"], ["imu_id", "gps"])
+        self.assertEqual(e["packet"]["flag_names"], ["gps_fix", "self_test_done", "go"])
+        self.assertIsNone(e["position"])                               # no fix in that packet: none, not 0,0
+        e = self.feed(t, frame(boot=3, seq=14, lat_e7=11, lon_e7=-22, fix_age_s=3))
+        self.assertEqual((e["gap"], e["lost"]), (3, 3))
+        self.assertEqual((e["position"]["lat_e7"], e["position"]["age_s"]), (11, 3))
+        e = self.feed(t, frame(boot=3, seq=20, lat_e7=99), verdict="tag")
+        self.assertEqual(e["verdict"], "tag")
+        self.assertNotIn("packet", e)
+        self.assertEqual(e["position"]["lat_e7"], 11)                  # the reject changed nothing
+        self.assertEqual(e["rejected"], {"tag": 1})
+        e = self.feed(t, frame(boot=4, seq=0))
+        self.assertEqual((e["gap"], e["restart"], e["lost"]), (0, True, 3))   # no gap counted across a restart
+
+
+if __name__ == "__main__":
+    unittest.main()

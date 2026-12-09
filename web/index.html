@@ -46,6 +46,8 @@
         <select id="live-board" aria-label="Board" hidden></select>
         <button id="live-connect" class="primary">Connect</button>
         <button id="live-record" aria-pressed="false">Record</button>
+        <button id="live-list" title="Ask the board which logs it holds. A flight computer pauses its log while it answers.">List files</button>
+        <select id="live-file" aria-label="Stored file" hidden></select>
         <button id="live-download">Download flight log</button>
       </div>
     </div>
@@ -63,6 +65,32 @@
       <div class="tile small"><div class="label">IMU</div><div class="value" id="lt-imu">&ndash;</div><div class="note" id="lt-sketch">&nbsp;</div></div>
       <div class="tile small"><div class="label">IMU temperature</div><div class="value" id="lt-temp">&ndash;</div><div class="note">die temperature</div></div>
     </div>
+
+    <section id="live-pad" class="pad" hidden aria-label="Flight computer status">
+      <div class="panel-head"><h2>Flight computer</h2><span id="pad-why" class="hint"></span></div>
+      <div class="tiles">
+        <div class="tile small"><div class="label">Flight state</div><div class="value" id="pad-state">&ndash;</div><div class="note" id="pad-state-note">&nbsp;</div></div>
+        <div class="tile small"><div class="label">Log</div><div class="value" id="pad-log">&ndash;</div><div class="note" id="pad-log-note">&nbsp;</div></div>
+        <div class="tile small"><div class="label">Free flash</div><div class="value" id="pad-free">&ndash;</div><div class="note" id="pad-free-note">&nbsp;</div></div>
+        <div class="tile small"><div class="label">Arm check</div><div class="value" id="pad-arm">&ndash;</div><div class="note" id="pad-arm-note">&nbsp;</div></div>
+        <div class="tile small"><div class="label">Self-test</div><div class="value" id="pad-test">&ndash;</div><div class="note" id="pad-test-note">&nbsp;</div></div>
+        <div class="tile small"><div class="label">Last warning</div><div class="value" id="pad-warn">&ndash;</div><div class="note" id="pad-warn-note">&nbsp;</div></div>
+      </div>
+    </section>
+
+    <section id="live-radio" class="pad" hidden aria-label="Radio">
+      <div class="panel-head"><h2>Radio</h2><span class="hint">from packets the receiver accepted; the laptop holds no key and trusts its verdict</span></div>
+      <div class="tiles">
+        <div class="tile small"><div class="label">Packets</div><div class="value" id="radio-packets">&ndash;</div><div class="note" id="radio-packets-note">&nbsp;</div></div>
+        <div class="tile small"><div class="label">Flight state</div><div class="value" id="radio-state">&ndash;</div><div class="note" id="radio-state-note">&nbsp;</div></div>
+        <div class="tile small"><div class="label">Self-test</div><div class="value" id="radio-test">&ndash;</div><div class="note" id="radio-test-note">&nbsp;</div></div>
+        <div class="tile small"><div class="label">Battery</div><div class="value" id="radio-battery">&ndash;</div><div class="note" id="radio-battery-note">&nbsp;</div></div>
+        <div class="tile small"><div class="label">Signal</div><div class="value" id="radio-signal">&ndash;</div><div class="note" id="radio-signal-note">&nbsp;</div></div>
+        <div class="tile small"><div class="label">Last position</div><div class="value" id="radio-position">&ndash;</div><div class="note" id="radio-position-note">&nbsp;</div></div>
+        <div class="tile small"><div class="label">Last reject</div><div class="value" id="radio-reject">&ndash;</div><div class="note" id="radio-reject-note">&nbsp;</div></div>
+      </div>
+      <p class="hint" id="radio-events"></p>
+    </section>
 
     <div class="split">
       <div class="left">

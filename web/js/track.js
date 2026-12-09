@@ -13,7 +13,7 @@
 //   bad      1 when the IMU values of this sample are not usable (dead sensor)
 // plus gps fixes, boot segments and a list of issues. Nothing is interpolated: a gap, a
 // failed check or a restart becomes an issue and a break.
-import { DEFAULT_HEADER, AXES_SENSOR, NOT_IN_FLIGHT, FLAG_RESET, FLAG_IMU_FAULT } from './logformat.js';
+import { DEFAULT_HEADER, AXES_SENSOR, NOT_IN_FLIGHT, ALT_UNKNOWN, FLAG_RESET, FLAG_IMU_FAULT } from './logformat.js';
 import { G0, DEG } from './vehicle.js';
 
 export const HIGH_RATE_MAX_DT = 0.015; // a 100 Hz step, with margin
@@ -151,7 +151,8 @@ export function buildTrack(log, vehicle, source = '') {
     if (r.type === 'gps') {
       if (seg < 0) startSegment(null, r.t_ms);
       b.gps.push({
-        t: offset + r.t_ms / 1000, seg, lat: r.lat_e7 / 1e7, lon: r.lon_e7 / 1e7, alt: r.alt_cm / 100,
+        t: offset + r.t_ms / 1000, seg, lat: r.lat_e7 / 1e7, lon: r.lon_e7 / 1e7,
+        alt: r.alt_cm === ALT_UNKNOWN ? NaN : r.alt_cm / 100, // no altitude from the receiver: never drawn as a value
         sats: r.sats, fix: r.fix, hdop: r.hdop_x100 / 100, speed: r.speed_cm_s / 100, course: r.course_cdeg / 100,
       });
       continue;

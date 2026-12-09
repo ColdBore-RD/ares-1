@@ -1,7 +1,7 @@
 // Reads the decoded-log CSV (docs/log-format.md, "CSV") back into the same record objects
 // that the binary decoder gives. Only the raw columns are read: derived columns are
 // computed again, so a .bin and its .csv give the same flight.
-import { NOT_IN_FLIGHT } from './logformat.js';
+import { NOT_IN_FLIGHT, ALT_UNKNOWN } from './logformat.js';
 
 const LIST_KEYS = new Set(['fw', 'accel_offset', 'gyro_offset']);
 
@@ -47,7 +47,8 @@ export function parseCsv(text) {
     } else if (type === 'gps') {
       records.push({
         type, offset, t_ms: int('t_ms'), lat_e7: Math.round(parseFloat(get('lat_deg')) * 1e7),
-        lon_e7: Math.round(parseFloat(get('lon_deg')) * 1e7), alt_cm: Math.round(parseFloat(get('gps_alt_m')) * 100),
+        lon_e7: Math.round(parseFloat(get('lon_deg')) * 1e7),
+        alt_cm: get('gps_alt_m') === '' ? ALT_UNKNOWN : Math.round(parseFloat(get('gps_alt_m')) * 100),
         sats: int('sats'), fix: int('fix'), hdop_x100: Math.round(parseFloat(get('hdop')) * 100),
         speed_cm_s: Math.round(parseFloat(get('speed_m_s')) * 100),
         course_cdeg: Math.round(parseFloat(get('course_deg')) * 100), seq: int('seq'),
@@ -59,6 +60,15 @@ export function parseCsv(text) {
         boot_count: int('boot_count'), since_launch_ms: Number.isFinite(since) ? since : NOT_IN_FLIGHT,
         pad_pressure_pa: int('pad_pressure_pa'),
       });
+    } else if (type === 'time') {
+      const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})\.(\d{3})Z$/.exec(get('utc') || '');
+      if (m) {
+        const [year, month, day, hour, minute, second, ms] = m.slice(1).map(Number);
+        records.push({ type, offset, t_ms: int('t_ms'), read_t_ms: int('utc_read_t_ms'), year, month, day, hour, minute,
+          second, ms });
+      } else {
+        records.push({ type: 'corrupt', offset, why: 'time' });
+      }
     } else if (type === 'corrupt') {
       records.push({ type, offset, why: 'crc' });
     }

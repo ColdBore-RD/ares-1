@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 import { crc16, crc32 } from '../../web/js/crc.js';
-import { decodeLog, RECORD_SIZE } from '../../web/js/logformat.js';
+import { decodeLog, RECORD_SIZE, ALT_UNKNOWN, FLAG_BARO_FAULT, FLAG_NAMES, utcText, firstUtcDate } from '../../web/js/logformat.js';
 import { parseCsv } from '../../web/js/csv.js';
 import { Vehicle, G0, DEG } from '../../web/js/vehicle.js';
 import { buildTrack, indexAt } from '../../web/js/track.js';
@@ -195,4 +195,45 @@ test('analysis: vertical speed uses one side of a break and is absent at 1 Hz', 
   // in the 1 Hz parts there are too few samples for a slope: none is invented
   assert.ok(Number.isNaN(an.vspeed[2]));
   assert.ok(Number.isNaN(an.vspeed[tr.n - 5]));
+});
+
+test('firmware sample: the .bin and the .csv of the firmware decoder give the same records', () => {
+  // A log written by the flight firmware's own record packers (synthetic values), and the CSV its decoder wrote.
+  const log = decodeLog(bytes('tests/fixtures/firmware-sample.bin'));
+  const back = parseCsv(readFileSync(file('tests/fixtures/firmware-sample.csv'), 'utf8'));
+  const rows = log.records.filter((r) => r.type !== 'header');
+  assert.equal(rows.length, 118);
+  assert.deepEqual(back.records, rows);
+  assert.deepEqual(back.header, log.header);
+  assert.equal(back.truncated, 7);
+});
+
+test('firmware sample: the GPS time record gives the UTC and the date; out of range is corrupt', () => {
+  const log = decodeLog(bytes('tests/fixtures/firmware-sample.bin'));
+  const times = log.records.filter((r) => r.type === 'time');
+  assert.equal(times.length, 1);
+  assert.equal(utcText(times[0]), '2031-05-04T13:07:59.250Z');
+  assert.equal(times[0].read_t_ms, times[0].t_ms - 40);
+  assert.equal(firstUtcDate(log), '2031-05-04');
+  assert.equal(firstUtcDate(decodeLog(bytes('tests/fixtures/firmware-sample.bin').slice(0, 96))), null);
+  // month 13 with a good CRC: the record is corrupt, never a date
+  const raw = bytes('tests/fixtures/firmware-sample.bin').slice(times[0].offset, times[0].offset + 32);
+  raw[10] = 13;
+  const crc = crc16(raw.subarray(0, 30));
+  raw[30] = crc & 0xff; raw[31] = crc >> 8;
+  assert.equal(decodeLog(raw).records[0].type, 'corrupt');
+});
+
+test('firmware sample: an unknown GPS altitude is never a number, and the baro-fault flag is read', () => {
+  const log = decodeLog(bytes('tests/fixtures/firmware-sample.bin'));
+  const gps = log.records.filter((r) => r.type === 'gps');
+  assert.deepEqual(gps.map((g) => g.alt_cm), [15025, ALT_UNKNOWN]);
+  const tr = buildTrack(log, vehicle);
+  assert.equal(tr.gps[0].alt, 150.25);
+  assert.ok(Number.isNaN(tr.gps[1].alt));
+  const hit = log.records.filter((r) => r.type === 'data' && r.flags & FLAG_BARO_FAULT);
+  assert.deepEqual(hit.map((r) => r.pressure_pa), [0]);
+  let seen = 0;
+  for (const r of log.records) if (r.type === 'data') seen |= r.flags;
+  for (let b = 0; b < 8; b++) if (seen >> b & 1) assert.ok(FLAG_NAMES[1 << b], 'flag bit ' + b + ' has a name');
 });
