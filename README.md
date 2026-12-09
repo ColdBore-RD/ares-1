@@ -55,11 +55,14 @@
 
 **See what your rocket did, and how far to trust each number.** ares-1 shows a flight computer's data live over USB, downloads a flight log, and replays the flight with a 3D rocket, linked plots and events. The first vehicle is Peregrine-1, a 3D-printed model rocket, with the Kestrel v1 flight computer.
 
+This repository holds the viewer only. The firmware for the flight computer and the ground receiver is not published. You can try everything but the status and radio panels with the built-in simulated board, or write your own firmware to the [USB protocol](docs/usb-protocol.md).
+
 - **Live:** plug in a flight computer board and a 3D rocket follows the board as you tilt it, with scrolling plots and a raw sample console.
-- **Download:** fetch a flight log over USB. The file is checked byte for byte and saved as `.bin` and `.csv`.
+- **Download:** list the logs on the board and fetch one over USB. The file is checked byte for byte, saved as `.bin` and `.csv`, and only then acknowledged to the board.
+- **Status and radio:** shows what a flight computer says about itself over USB, and what a ground receiver heard over radio.
 - **Replay:** scrub or play a flight. Holes in the data, failed checksums and restarts are drawn and listed. Nothing is filled in.
 
-**Status:** v0.1.0, a proof of concept, not released. The demo, the replay and the tests work on Windows 11 with Python 3.11 and 3.14 and Node 22. On one bench board with a real IMU these were checked: the live stream at the sensor's own rate with no lost samples, the direction of tilt (by eye), recovery by itself after the sensor lost power, and a byte-identical download of a stored synthetic log. Not tested yet: a real flight log (every flight shown here is **synthetic**), other boards, macOS and Linux, and the CI workflow on GitHub.
+**Status:** v0.1.0, a proof of concept, not released. The demo, the replay and the tests work on Windows 11 with Python 3.11 and 3.14 and Node 22. On one bench board with a real IMU these were checked: the live stream at the sensor's own rate with no lost samples, the direction of tilt (by eye), recovery by itself after the sensor lost power, and a byte-identical download of a stored synthetic log. CI runs the tests on Linux. Not tested yet: a real flight log (every flight shown here is **synthetic**), the status and radio panels with real hardware, other boards, macOS, and a real board on Linux.
 
 <!-- Features -->
 ## Features
@@ -67,13 +70,16 @@
 | Part | What it does |
 |---|---|
 | Live view | 3D rocket that follows the board, scrolling plots of acceleration and rotation rate, raw sample console, sample rate from the board's clock, a clear "No live data" state |
-| Download | `dump` over USB with a checksum per line and a CRC-32 for the file; missing ranges are asked for again; the result is saved as `.bin` and `.csv` and never replaces a file |
+| Download | a file list with each log's size and CRC-32, whether it holds a launch and whether it was downloaded; `dump` over USB with a checksum per line and a CRC-32 for the file; missing ranges are asked for again; the result is saved as `.bin` and `.csv`, never replaces a file, and is then acknowledged with `ack` |
+| Download names | `<date>_<vehicle>_f<flight_id>_<crc32>`, with the date from the log's GPS time record when it has one |
+| Flight computer panel | flight state, log state, free flash, arm check, self-test and last warning, from a board that sends status lines; values are marked stale after 3 s of silence |
+| Radio panel | packets and losses, flight state, self-test, battery, signal and last position with its age, from the frames a ground receiver accepted; the laptop holds no radio key |
 | Replay view | altitude, vertical speed, acceleration, rotation rate, temperature, battery, flight states and events; 3D attitude; summary tiles; a list of every data problem; works from static files and at phone width |
 | Attitude estimate | gyro integration with a gravity reference only while the board is still; it says when it is gyro only, drifting or lost |
 | Synthetic flight generator | writes a complete flight log from a built-in model or from a trajectory table, with optional faults (a restart, a failed record, a hole) |
 | Simulated board | `--demo` streams samples and serves one flight log with no hardware |
 | Board allowlist | the helper opens only boards whose USB serial number is on your local list |
-| Formats | the [flight log format](docs/log-format.md) and the [USB protocol](docs/usb-protocol.md), both proposals at version 1 |
+| Formats | the [flight log format](docs/log-format.md) and the [USB protocol](docs/usb-protocol.md), both version 1, in use |
 | Vehicle profiles | `web/vehicles/<id>.json`: sensor scale factors, the sensor-to-rocket axis mapping, airframe dimensions for the 3D model |
 
 <!-- Getting Started -->
@@ -139,7 +145,7 @@ The leak check reads every tracked file and, with `--history`, every version of 
 python -m ares serve --demo
 ```
 
-1. **Live** shows the simulated stream. Try "Record" and "Download flight log", then "Open in replay".
+1. **Live** shows the simulated stream. Try "Record", then "List files" and "Download flight log", then "Open in replay".
 2. **Replay**, "Open the demo flight", shows a made-up flight to 291 m with a restart at ejection, one record that fails its check and one hole in the data, so you can see how the viewer reports them.
 
 The page marks synthetic data with a badge in both views.
@@ -172,7 +178,7 @@ python -m ares serve --port 8800 --no-browser
 
 | Path | What |
 |---|---|
-| `ares/` | the helper: log format, USB protocol, allowlist, serial session, web server, synthetic flight generator, simulated board |
+| `ares/` | the helper: log format, USB protocol, radio packet reader, allowlist, serial session, web server, synthetic flight generator, simulated board |
 | `web/` | the page (plain JavaScript modules, no build step): decoder, data model, flight analysis, attitude estimate, plots, 3D rocket |
 | `web/vehicles/` | vehicle profiles |
 | `web/demo/` | the synthetic demo flight and the values it was made from |
@@ -290,7 +296,6 @@ Issues and pull requests are welcome. Before you open a PR:
 - Do not commit a real flight log, a real position, a board serial number, a personal name or a local path. The leak check stops the common cases, not all of them.
 - A change to a file format or to the USB protocol changes its document in `docs/` in the same PR.
 - Add a line to [CHANGELOG.md](CHANGELOG.md).
-- Keep README changes in line with the Cold Bore R&D README template.
 
 <!-- FAQ -->
 ## FAQ
