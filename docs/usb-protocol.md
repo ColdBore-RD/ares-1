@@ -30,7 +30,7 @@ A board must never wait for the host. If a line does not fit in the transmit buf
 | `E` | `index, size` | end of one dump request |
 | `X` | `code, text` | the board refused a command |
 
-A firmware may send other line types of its own. The flight firmware (peregrine-1 `firmware/flight/flight.ino`, its header comment is the source) sends `P`, `Q`, `T` and `W`, which the helper reads and shows in the Live view (below), and `C` (the restart snapshot was cleared), which it checks like every line and does not use.
+A firmware may send other line types of its own. The flight firmware (not published) sends `P`, `Q`, `T` and `W`, which the helper reads and shows in the Live view (below), and `C` (the restart snapshot was cleared), which it checks like every line and does not use.
 
 ### Flight computer status lines: `P`, `Q`, `T`, `W`
 
@@ -50,7 +50,7 @@ The helper passes each line to the page as a `pad` event. The Live view shows th
 
 ### `L`: a ground receiver's frame
 
-A ground receiver (peregrine-1 `lora_ground`, `kestrel_ground`) prints `L,<rx_ms>,<verdict>,<rssi_x10>,<snr_x10>,<frame hex>` for every LoRa frame it received (`ares/lora.py` holds the rules). The helper holds a receiver open like any board on the allowlist and passes each line to the page as a `radio` event. The laptop holds no LoRa key: it trusts the receiver's verdict (peregrine-1 issue 255). The Radio panel shows, from frames that count only, seq and packets lost, the flight state, the self-test with the failed checks by name, the battery, RSSI and SNR, and the last position with its age (`>=` for 254 s or more), and "none" before the first position. A rejected frame shows as a reject with its reason and changes nothing else; a gap in `seq` shows as a gap and a new `boot` as a restart. The helper serves 127.0.0.1 only: on launch day the phone talks to the rocket, and the laptop is for later.
+A ground receiver (its firmware is not published) prints `L,<rx_ms>,<verdict>,<rssi_x10>,<snr_x10>,<frame hex>` for every LoRa frame it received (`ares/lora.py` holds the rules). The helper holds a receiver open like any board on the allowlist and passes each line to the page as a `radio` event. The laptop holds no LoRa key: it trusts the receiver's verdict. The Radio panel shows, from frames that count only, seq and packets lost, the flight state, the self-test with the failed checks by name, the battery, RSSI and SNR, and the last position with its age (`>=` for 254 s or more), and "none" before the first position. A rejected frame shows as a reject with its reason and changes nothing else; a gap in `seq` shows as a gap and a new `boot` as a restart. The helper serves 127.0.0.1 only: on launch day the phone talks to the rocket, and the laptop is for later.
 
 ### `I`: IMU sample
 

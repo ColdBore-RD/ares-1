@@ -11,11 +11,14 @@ The first version: a proof of concept.
 ### Added
 - Live view: a 3D rocket that follows the board, scrolling plots, a raw sample console and a "No live data" state.
 - Flight log download over USB, checked by size and CRC-32, saved as `.bin` and `.csv`.
+- A file list with launch and downloaded marks; a download is acknowledged to the board after it is saved.
+- GPS UTC time records; downloads are named by their date.
+- Flight computer status panel and ground receiver radio panel in the Live view.
 - Replay view: plots, 3D attitude, events, summary tiles and a list of every data problem. It works from static files and at phone width.
 - Attitude estimate that reports whether it is referenced to gravity, gyro only, drifting or lost.
 - Synthetic flight generator, also from a trajectory table, and a simulated board for `--demo`.
 - Board allowlist by USB serial number; the helper listens on `127.0.0.1` only.
-- The flight log format and the USB protocol, as proposals at version 1 (`docs/`).
+- The flight log format and the USB protocol, at version 1 (`docs/`).
 - The Peregrine-1 vehicle profile.
 - Leak check and secret scan in pre-commit and CI.
 - README, roadmap and screenshots of synthetic data.
