@@ -27,10 +27,12 @@ ALT_UNKNOWN = -0x80000000                    # GPS record alt_cm: the receiver s
 _DATA = struct.Struct("<IBBhhhhhhIhHHHH")
 _HEAD0 = struct.Struct("<4sBBBBBBHHHIHBBBBBBHH")
 _HEAD1 = struct.Struct("<4sBBBBhhhhhhIhHHH")
+_HEAD2 = struct.Struct("<4sBBBB20sHH")
+BUILD_BYTES = 20                             # header part 2: the firmware build commit, ASCII, NUL padded
 _GPS = struct.Struct("<IiiiBBHHHHHHH")
 _BOOT = struct.Struct("<IBBHII12xHH")
 _TIME = struct.Struct("<IIHBBBBBxH10xHH")
-for _s in (_DATA, _HEAD0, _HEAD1, _GPS, _BOOT, _TIME):
+for _s in (_DATA, _HEAD0, _HEAD1, _HEAD2, _GPS, _BOOT, _TIME):
     assert _s.size == RECORD_SIZE
 
 
@@ -45,16 +47,25 @@ def pack_data(t_ms, state, flags, accel, gyro, pressure_pa, temp_c_x100, vbat_mv
 
 
 def pack_header(h):
-    """The two header records from a dict (see DEFAULT_HEADER for the keys)."""
+    """The header records from a dict (see DEFAULT_HEADER for the keys): two, or three when the dict
+    has a "build" (the firmware build commit, up to BUILD_BYTES printable ASCII characters)."""
     h = {**DEFAULT_HEADER, **h}
     fw = h["fw"]
-    part0 = _HEAD0.pack(MAGIC, FORMAT_VERSION, 0, 2, fw[0], fw[1], fw[2], h["flight_id"],
+    build = h.get("build")
+    parts = 3 if build else 2
+    part0 = _HEAD0.pack(MAGIC, FORMAT_VERSION, 0, parts, fw[0], fw[1], fw[2], h["flight_id"],
                         h["imu_odr_hz"], h["accel_ug_per_lsb"], h["gyro_udps_per_lsb"],
                         h["log_rate_hz"], h["slow_rate_hz"], h["axes_frame"], h["baro_osr_p"],
                         h["baro_iir"], h["baro_rate_hz"], h["source_flags"], REC_HEADER, 0)
-    part1 = _HEAD1.pack(MAGIC, FORMAT_VERSION, 1, 2, 0, *h["accel_offset"], *h["gyro_offset"],
+    part1 = _HEAD1.pack(MAGIC, FORMAT_VERSION, 1, parts, 0, *h["accel_offset"], *h["gyro_offset"],
                         h["pad_pressure_pa"], h["pad_temp_c_x100"], 0, REC_HEADER, 0)
-    return _seal(part0) + _seal(part1)
+    out = _seal(part0) + _seal(part1)
+    if build:
+        text = build.encode("ascii")
+        if len(text) > BUILD_BYTES or not all(0x21 <= c <= 0x7E for c in text):
+            raise ValueError("build must be 1 to %d printable ASCII characters, no spaces" % BUILD_BYTES)
+        out += _seal(_HEAD2.pack(MAGIC, FORMAT_VERSION, 2, parts, 0, text, REC_HEADER, 0))
+    return out
 
 
 DEFAULT_HEADER = {
@@ -146,6 +157,13 @@ def unpack(rec, offset=0):
             f = _HEAD1.unpack(rec)
             return {"type": "header", "offset": offset, "part": 1, "accel_offset": f[5:8],
                     "gyro_offset": f[8:11], "pad_pressure_pa": f[11], "pad_temp_c_x100": f[12]}
+        if part == 2:
+            f = _HEAD2.unpack(rec)
+            text = f[5].split(b"\x00", 1)[0]
+            if not all(0x21 <= c <= 0x7E for c in text):
+                return {"type": "corrupt", "offset": offset, "why": "build text"}
+            # an empty commit means "not recorded": the key stays out of the header
+            return {"type": "header", "offset": offset, "part": 2, **({"build": text.decode("ascii")} if text else {})}
         return {"type": "corrupt", "offset": offset, "why": "header part %d" % part}
     return {"type": "corrupt", "offset": offset, "why": "type %d" % kind}
 

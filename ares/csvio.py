@@ -38,6 +38,7 @@ def to_csv(log, vehicle, source=""):
     out.write("# vehicle=%s\n" % vehicle.id)
     out.write("# has_header=%d\n" % (1 if log["header"] else 0))
     out.write("# truncated_bytes=%d\n" % log["truncated"])
+    out.write("# build=%s\n" % (log["header"].get("build") or "unknown"))
     for key in HEADER_KEYS:
         if key in log["header"]:
             out.write("# header.%s=%s\n" % (key, _meta_value(log["header"][key])))

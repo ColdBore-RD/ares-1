@@ -4,6 +4,9 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Added
+- Log header part 2 carries the firmware build commit; the CSV has a `# build=` line (`unknown` for a log without it) and the viewer shows it beside the firmware version.
+
 ## [0.1.0] - not released
 
 The first version: a proof of concept.

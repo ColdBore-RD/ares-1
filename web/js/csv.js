@@ -22,6 +22,7 @@ export function parseCsv(text) {
       const key = body.slice(0, eq).trim();
       const value = body.slice(eq + 1).trim();
       if (key === 'truncated_bytes') truncated = Number(value) || 0;
+      if (key === 'build' && value && value !== 'unknown') header.build = value;
       if (key.startsWith('header.')) {
         const name = key.slice(7);
         header[name] = LIST_KEYS.has(name) ? value.split(/\s+/).map(Number) : Number(value);

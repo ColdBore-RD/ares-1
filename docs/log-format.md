@@ -58,14 +58,14 @@ A sequence number that does not follow the one before it means that records are 
 
 ## Header (type 1)
 
-Two records, written once at the start of a file. Both begin with the same 8 bytes.
+Two or three records, written once at the start of a file. All begin with the same 8 bytes. Parts 0 and 1 are always there; part 2 (the firmware build commit) is there when the firmware was built with one, and an older file has only two.
 
 | Bytes | Type | Field |
 |---|---|---|
 | 0-3 | char x 4 | magic `ARES` |
 | 4 | uint8 | format version, 1 |
-| 5 | uint8 | part number: 0 or 1 |
-| 6 | uint8 | number of parts, 2 |
+| 5 | uint8 | part number: 0, 1 or 2 |
+| 6 | uint8 | number of parts: 2, or 3 when part 2 is present. A reader does not check it |
 
 Part 0 (`<4sBBBBBBHHHIHBBBBBBHH`):
 
@@ -96,6 +96,16 @@ Part 1 (`<4sBBBBhhhhhhIhHHH`):
 | 24-25 | int16 | `pad_temp_c_x100` | temperature on the pad |
 | 26-27 | uint16 | reserved | 0 |
 | 28-31 | | type 1, CRC-16 | |
+
+Part 2 (`<4sBBBB20sHH`):
+
+| Bytes | Type | Field | Meaning |
+|---|---|---|---|
+| 7 | uint8 | reserved | 0 |
+| 8-27 | char x 20 | `build` | the firmware's git commit as printable ASCII with no spaces (a short hash, and `+` at the end when the tree had uncommitted changes), NUL padded; all 20 bytes are text when it is 20 characters long. All NUL means not recorded |
+| 28-31 | | type 1, CRC-16 | |
+
+A log without part 2 has no build: a viewer shows `unknown`. A part 2 with anything but printable ASCII before its first NUL is a corrupt record.
 
 A header record with a wrong magic, an unknown version or an unknown part number is a corrupt record. A reader that finds no header still reads the file, with the scale factors of the vehicle profile and zero offsets, and says so.
 
@@ -184,7 +194,7 @@ None of these is repaired or filled in. The ares-1 viewer draws each one on the 
 `python -m ares decode FILE.bin` and every download write a `.csv` next to the `.bin`. The CSV holds the same records, so the viewer shows the same flight from either file.
 
 - Line 1 is `# ares-1 flight log csv 1`.
-- Lines that begin with `#` hold `key=value`: `source`, `vehicle`, `has_header`, `truncated_bytes`, and one `header.<field>` line for every header field (a list is written with spaces between its numbers).
+- Lines that begin with `#` hold `key=value`: `source`, `vehicle`, `has_header`, `truncated_bytes`, `build` (the commit from header part 2, or `unknown`), and one `header.<field>` line for every header field (a list is written with spaces between its numbers).
 - Then one line of column names, then one row per record in file order. Header records give no row.
 
 | Column | Rows | Meaning |
