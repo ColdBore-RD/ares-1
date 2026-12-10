@@ -11,10 +11,15 @@ or why it rejected the frame ("length", "type", "tag", "replay", "radio").
 
 Rules of this module (the same as the receiver's):
 - Values and a position are taken only from a frame with verdict "ok" that is 32 bytes of
-  type 1 and whose counter (boot, seq) is greater than the last accepted one. With a key,
-  the tag is checked here again; without one, the receiver's verdict is trusted.
+  type 1 and whose counter (boot, seq) is greater than the last accepted one. The laptop
+  holds no key and trusts the receiver's verdict (Tracker(None)).
+- The one exception: a frame whose tag verifies under the public test key (TEST_KEY) is
+  rejected as "testkey", whatever verdict the line carries. A receiver built with that key
+  says "ok" to a rocket built the same way, and that key must never fly.
 - A frame that fails changes nothing: not the shown position, not the counter.
-- A position is shown only when a packet carried one (fix_age_s is not 255). Nothing is
+- A position is shown only when a packet carries one: fix_age_s is not 255 and the position
+  is plausible (not latitude 0, longitude 0, and inside the globe; carries_position). Such a
+  packet is still accepted and counted; the position shown before it stays. Nothing is
   filled in: before the first one, there is no position.
 - `rx_ms` is the receiver's own clock, from its power-on. When it goes backwards the receiver
   restarted: the time between its last line and its restart is not known, so the shown
@@ -40,7 +45,10 @@ FIELDS = ("type", "boot", "seq", "state", "lat_e7", "lon_e7", "gps_alt_m", "baro
 FLAG_NAMES = {0x01: "gps_fix", 0x02: "low_batt", 0x04: "self_test_done", 0x08: "go"}
 CHECK_NAMES = {0x01: "imu_id", 0x02: "imu_1g", 0x04: "baro_id", 0x08: "baro_kpa", 0x10: "gps",
                0x20: "lora", 0x40: "storage_low", 0x80: "battery_low"}
-VERDICTS = ("ok", "length", "type", "tag", "replay", "radio")
+VERDICTS = ("ok", "length", "type", "tag", "replay", "radio")   # what a receiver may send
+TEST_KEY = bytes([0x5A]) * 32   # the flight firmware's public test key: it authenticates nothing
+LAT_E7_MAX = 900000000
+LON_E7_MAX = 1800000000
 STATE_NAMES = {0: "PAD", 1: "BOOST", 2: "COAST", 3: "DESCENT", 4: "LANDED"}   # flight::State
 
 
@@ -87,19 +95,44 @@ def decode(frame):
     return dict(zip(FIELDS, _BODY.unpack_from(frame)))
 
 
+def position_plausible(lat_e7, lon_e7):
+    """A position a GPS can give: not latitude 0, longitude 0 (what an unwritten or zeroed value
+    reads as) and inside the globe."""
+    return (not (lat_e7 == 0 and lon_e7 == 0) and -LAT_E7_MAX <= lat_e7 <= LAT_E7_MAX
+            and -LON_E7_MAX <= lon_e7 <= LON_E7_MAX)
+
+
+def carries_position(packet):
+    """The packet carries a position that may be shown: it says it has one (a fix age) and the
+    position is plausible."""
+    return packet["fix_age_s"] != FIX_AGE_NONE and position_plausible(packet["lat_e7"], packet["lon_e7"])
+
+
 def tag_ok(frame, key):
-    """Whether the last 8 bytes are the tag of the first 24 under this key."""
+    """Whether the last 8 bytes are the tag of the first 24 under this key.
+
+    The laptop holds no key, so this has one use outside the tests: spotting a frame made with
+    the public test key (Tracker.feed). The tests also use it to check tags themselves."""
     if len(frame) != PACKET_SIZE:
         return False
     want = hmac.new(bytes(key), frame[:BODY_SIZE], hashlib.sha256).digest()[:PACKET_SIZE - BODY_SIZE]
     return hmac.compare_digest(want, frame[BODY_SIZE:])
 
 
+def _test_key_frame(frame):
+    """A flight packet whose tag verifies under the public test key."""
+    return len(frame) == PACKET_SIZE and frame[0] == TYPE_FLIGHT and tag_ok(frame, TEST_KEY)
+
+
 class Tracker:
     """Which packets count, and the one position that may be shown."""
 
-    def __init__(self, key=None):
-        self.key = key                 # 32 bytes, or None: trust the receiver's verdict
+    def __init__(self, key=None, allow_test_key=False):
+        # key: None (the laptop: trust the receiver's verdict, refuse test-key frames), or 32 bytes
+        # (a test: check every tag under this key and nothing else). allow_test_key: with no key,
+        # take test-key frames like any other (a test that replays lines made with that key).
+        self.key = key
+        self.allow_test_key = allow_test_key
         self.counter = None
         self.position = None           # {"lat_e7", "lon_e7", "age_at_rx_s", "rx_ms", "at_least"} or None
         self.rejected = {}             # reason -> count
@@ -125,7 +158,9 @@ class Tracker:
         self._clock(rx["rx_ms"])
         reason = None
         packet = None
-        if rx["verdict"] != "ok":
+        if self.key is None and not self.allow_test_key and _test_key_frame(rx["frame"]):
+            reason = "testkey"
+        elif rx["verdict"] != "ok":
             reason = rx["verdict"]
         else:
             packet = decode(rx["frame"])
@@ -146,7 +181,7 @@ class Tracker:
             self.gap = packet["seq"] - (prev & 0xFFFF) - 1
             self.lost += self.gap
         self.counter = packet["boot"] << 16 | packet["seq"]
-        if packet["fix_age_s"] != FIX_AGE_NONE:
+        if carries_position(packet):
             self.position = {"lat_e7": packet["lat_e7"], "lon_e7": packet["lon_e7"],
                              "age_at_rx_s": packet["fix_age_s"], "rx_ms": rx["rx_ms"],
                              "at_least": packet["fix_age_s"] >= FIX_AGE_MAX}

@@ -60,3 +60,14 @@ test('a failed self-test names its checks; the age grows and reads >= at 254 s',
   assert.equal(positionCell(pos, 4).note, 'age >= 254 s');
   assert.equal(positionCell({ ...pos, age_s: 5, at_least: true }, 0).note, 'age >= 5 s');
 });
+
+test('a frame made with the public test key is named as such, never shown as authentic', () => {
+  const r = new RadioState();
+  r.feed({ ...ok(1), verdict: 'testkey', packet: undefined, rejected: { testkey: 1 } }, 0);
+  const v = r.view(1000);
+  assert.equal(v.cells.reject.text, 'test key');
+  assert.equal(v.cells.reject.level, 'critical');
+  assert.match(v.cells.reject.note, /public test key: not for the field · 1 s ago · all: testkey 1/);
+  assert.equal(v.cells.state.text, '–');
+  assert.equal(v.cells.position.text, 'none');
+});

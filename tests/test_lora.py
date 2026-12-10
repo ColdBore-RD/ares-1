@@ -7,10 +7,11 @@ from ares import lora, protocol as pr
 
 FIXTURES = pathlib.Path(__file__).parent / "fixtures"
 TEST_KEY = bytes([0x5A]) * 32          # the flight firmware's public test key: it authenticates nothing
+FIELD_KEY = bytes([0x11]) * 32         # stands in for a real key, which the laptop never holds
 OTHER_KEY = bytes([0x33]) * 32
 
 
-def frame(key=TEST_KEY, **fields):
+def frame(key=FIELD_KEY, **fields):
     v = dict(type=1, boot=3, seq=0, state=0, lat_e7=0, lon_e7=0, gps_alt_m=0, baro_agl_m=0, sats=0, vbat_mv=0,
              flags=0, self_test=0, fix_age_s=255)
     v.update(fields)
@@ -27,8 +28,8 @@ def line(data, verdict="ok", rx_ms=1000, rssi_x10=-900, snr_x10=50):
 class FirmwareFixture(unittest.TestCase):
     """Lines written by the flight firmware's own receiver code, and what its tracker made of them."""
 
-    def canon(self, key):
-        tracker = lora.Tracker(key)
+    def canon(self, key, allow_test_key=False):
+        tracker = lora.Tracker(key, allow_test_key=allow_test_key)
         out = []
         for text in (FIXTURES / "rx-lines.txt").read_text("ascii").splitlines():
             rx = lora.parse_line(text)
@@ -50,7 +51,11 @@ class FirmwareFixture(unittest.TestCase):
         want = (FIXTURES / "rx-lines.expect.txt").read_text("ascii").splitlines()
         self.assertEqual(len(want), 10)
         self.assertEqual(self.canon(TEST_KEY), want)          # the tag checked here again
-        self.assertEqual(self.canon(None), want)              # the receiver's verdict trusted
+        # the receiver's verdict trusted: these lines are made with the test key, so only with the opt-in
+        self.assertEqual(self.canon(None, allow_test_key=True), want)
+        refused = [row.split("|")[0] for row in self.canon(None)]
+        self.assertEqual(refused[:4], ["testkey", "testkey", "tag", "testkey"])   # the forged frame stays a tag reject
+        self.assertNotIn("ok", refused)                       # nothing from a test-key receiver counts
 
 
 class Rules(unittest.TestCase):
@@ -71,14 +76,14 @@ class Rules(unittest.TestCase):
             self.assertIsNone(lora.parse_line(pr.frame(body)), body)
 
     def test_no_position_before_a_packet_carried_one(self):
-        t = lora.Tracker(TEST_KEY)
+        t = lora.Tracker(FIELD_KEY)
         packet, reason = t.feed(lora.parse_line(line(frame(seq=1, fix_age_s=255))))
         self.assertIsNone(reason)
         self.assertEqual(packet["seq"], 1)
         self.assertIsNone(t.shown(5000))                      # lat 0, lon 0 in the packet are not a position
 
     def test_a_bad_tag_shows_nothing_even_when_the_receiver_said_ok(self):
-        t = lora.Tracker(TEST_KEY)
+        t = lora.Tracker(FIELD_KEY)
         forged = frame(key=OTHER_KEY, seq=1, lat_e7=1234, lon_e7=5678, fix_age_s=0)
         self.assertEqual(t.feed(lora.parse_line(line(forged))), (None, "tag"))
         self.assertIsNone(t.shown(2000))
@@ -129,6 +134,44 @@ class Rules(unittest.TestCase):
         t.feed(lora.parse_line(line(frame(seq=2, lat_e7=33, lon_e7=44, fix_age_s=1), rx_ms=2000)))
         self.assertEqual((t.shown(3000)["lat_e7"], t.shown(3000)["age_s"], t.shown(3000)["at_least"]), (33, 2, False))
 
+    def test_a_test_key_frame_is_refused_whatever_the_verdict(self):
+        t = lora.Tracker()
+        for verdict in ("ok", "tag", "replay"):
+            made = frame(key=TEST_KEY, seq=1, lat_e7=11, lon_e7=22, fix_age_s=0)
+            self.assertEqual(t.feed(lora.parse_line(line(made, verdict=verdict))), (None, "testkey"))
+        self.assertEqual(t.rejected, {"testkey": 3})
+        self.assertIsNone(t.shown(2000))
+        self.assertIsNone(t.counter)                          # it changed nothing
+        self.assertIsNone(t.feed(lora.parse_line(line(frame(seq=1, lat_e7=11, lon_e7=22, fix_age_s=0))))[1])
+        # only a frame whose tag verifies under the test key: a damaged one is still the receiver's to judge
+        made = frame(key=TEST_KEY, seq=2)
+        damaged = made[:-1] + bytes([made[-1] ^ 1])
+        self.assertIsNone(t.feed(lora.parse_line(line(damaged)))[1])
+        # a test that replays test-key lines opts in; a tracker given a key checks under that key only
+        self.assertIsNone(lora.Tracker(allow_test_key=True).feed(lora.parse_line(line(frame(key=TEST_KEY))))[1])
+        self.assertIsNone(lora.Tracker(TEST_KEY).feed(lora.parse_line(line(frame(key=TEST_KEY))))[1])
+
+    def test_latitude_0_longitude_0_is_not_a_position(self):
+        t = lora.Tracker()
+        zero = frame(seq=1, lat_e7=0, lon_e7=0, fix_age_s=3)           # "a position, 3 s old", and it is 0, 0
+        packet, reason = t.feed(lora.parse_line(line(zero, rx_ms=100)))
+        self.assertIsNone(reason)                                      # accepted and counted
+        self.assertEqual(packet["seq"], 1)
+        self.assertIsNone(t.shown(100))
+        self.assertEqual(t.feed(lora.parse_line(line(zero, rx_ms=200)))[1], "replay")   # and it moved the counter
+        t.feed(lora.parse_line(line(frame(seq=2, lat_e7=4321, lon_e7=5, fix_age_s=2), rx_ms=300)))
+        self.assertEqual(t.shown(300)["lat_e7"], 4321)            # a real position after it is shown
+        t.feed(lora.parse_line(line(frame(seq=3, lat_e7=0, lon_e7=0, fix_age_s=0), rx_ms=1300)))
+        shown = t.shown(1300)
+        self.assertEqual((shown["lat_e7"], shown["age_s"]), (4321, 3))   # a later 0, 0 leaves it and its age
+        t.feed(lora.parse_line(line(frame(seq=4, lat_e7=lora.LAT_E7_MAX + 1, lon_e7=5, fix_age_s=0), rx_ms=1400)))
+        self.assertEqual(t.shown(1400)["lat_e7"], 4321)           # a latitude over 90 degrees is not shown either
+        self.assertTrue(lora.position_plausible(0, 7))
+        self.assertTrue(lora.position_plausible(-900000000, 1800000000))
+        self.assertFalse(lora.position_plausible(0, 0))
+        self.assertFalse(lora.position_plausible(5, -1800000001))
+        self.assertFalse(lora.carries_position({"fix_age_s": lora.FIX_AGE_NONE, "lat_e7": 5, "lon_e7": 0}))
+
     def test_a_restart_of_the_flight_computer_is_accepted_and_its_old_frames_are_not(self):
         t = lora.Tracker()
         self.assertIsNone(t.feed(lora.parse_line(line(frame(boot=3, seq=40000))))[1])
@@ -161,6 +204,10 @@ class PageEvent(unittest.TestCase):
         self.assertEqual(e["rejected"], {"tag": 1})
         e = self.feed(t, frame(boot=4, seq=0))
         self.assertEqual((e["gap"], e["restart"], e["lost"]), (0, True, 3))   # no gap counted across a restart
+        e = self.feed(t, frame(key=TEST_KEY, boot=4, seq=1, lat_e7=99, fix_age_s=0))
+        self.assertEqual((e["verdict"], e["rejected"]["testkey"]), ("testkey", 1))
+        self.assertNotIn("packet", e)
+        self.assertEqual(e["position"]["lat_e7"], 11)
 
 
 if __name__ == "__main__":
