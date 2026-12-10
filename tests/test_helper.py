@@ -2,6 +2,7 @@
 import http.client
 import json
 import pathlib
+import socket
 import sys
 import tempfile
 import threading
@@ -644,6 +645,37 @@ class Server(unittest.TestCase):
         conn.close()
         self.assertTrue({"status", "samples"} <= seen, seen)
         self.post("/api/disconnect", {})
+
+    def test_head_on_the_event_stream_answers_at_once(self):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        conn.request("HEAD", "/api/events", headers={"Host": "127.0.0.1:%d" % self.port})
+        res = conn.getresponse()
+        self.assertEqual((res.status, res.getheader("Content-Type"), res.read()), (200, "text/event-stream", b""))
+        conn.close()
+
+    def test_a_silent_request_is_dropped_and_the_stream_is_not(self):
+        handler = self.httpd.RequestHandlerClass
+        self.assertEqual(handler.timeout, 10.0)
+        handler.timeout = 0.5
+        try:
+            # a body announced and never sent: the server closes the connection instead of waiting for ever
+            sock = socket.create_connection(("127.0.0.1", self.port), timeout=5)
+            sock.sendall(("POST /api/record HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nX-Ares: 1\r\n"
+                          "Content-Length: 100\r\n\r\n" % self.port).encode())
+            start = time.monotonic()
+            self.assertEqual(sock.recv(1024), b"")
+            self.assertLess(time.monotonic() - start, 4)
+            sock.close()
+            # the event stream outlives the timeout: it still delivers after three times as long
+            conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+            conn.request("GET", "/api/events", headers={"Host": "127.0.0.1:%d" % self.port})
+            res = conn.getresponse()
+            end = time.monotonic() + 1.5
+            while time.monotonic() < end:
+                self.assertTrue(res.fp.readline())
+            conn.close()
+        finally:
+            handler.timeout = 10.0
 
 
 class FlightComputerStatus(SessionCase):

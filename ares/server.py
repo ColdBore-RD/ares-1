@@ -63,6 +63,7 @@ def make_handler(app, port):
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
         server_version = "ares-1"
+        timeout = 10.0      # seconds a request may sit silent; the event stream clears it
 
         def log_message(self, *args):       # quiet: the terminal shows the address once
             pass
@@ -177,6 +178,9 @@ def make_handler(app, port):
 
         def _events(self):
             """Server-sent events: status, samples, download progress."""
+            if self.command == "HEAD":
+                return self._send(200, b"", "text/event-stream")   # the headers only, never the stream
+            self.connection.settimeout(None)   # the stream is long-lived; the 1 s keep-alive finds a gone page
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.send_header("Cache-Control", "no-store")
