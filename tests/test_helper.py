@@ -300,6 +300,29 @@ class Download(SessionCase):
         self.assertEqual(result["state"], "done", result)
         self.assertEqual((pathlib.Path(self.tmp.name) / result["bin"]).read_bytes(), self.LOG)
 
+    def test_a_damaged_size_line_asks_for_the_whole_file_again(self):
+        result = self.run_download(damage_headers=1)
+        self.assertEqual(result["state"], "done", result)
+        self.assertEqual((pathlib.Path(self.tmp.name) / result["bin"]).read_bytes(), self.LOG)
+
+    def test_a_size_line_damaged_every_time_gives_an_error_not_a_file(self):
+        result = self.run_download(damage_headers=10)
+        self.assertEqual(result["state"], "error", result)
+
+    def test_a_list_right_after_a_download_is_taken(self):
+        # the link still shows "downloading" until its next status update (up to 0.25 s after a download ends);
+        # a request then is taken, not refused. A session that is not started keeps the status set here.
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        s = link.Session(link.Hub(), boards.Allowlist([{"serial": LISTED, "label": "bench"}]), VEH, tmp.name,
+                         ports=lambda: [], opener=lambda device: None)
+        s._status = dict(s._status, link="downloading")
+        s.request_list()
+        s.request_download(0)
+        s._status = dict(s._status, link="idle")
+        with self.assertRaises(boards.Refused):
+            s.request_list()
+
     def test_a_board_with_no_log_gives_an_error_not_a_file(self):
         s = self.start(lambda device: fakeboard.FakeBoard(VEH, b""))
         s.connect("b0")
@@ -471,7 +494,8 @@ class FilesAndAck(SessionCase):
     def test_list_and_ack_get_through_damaged_lines(self):
         wait, link.LIST_WAIT_S = link.LIST_WAIT_S, 0.5
         self.addCleanup(setattr, link, "LIST_WAIT_S", wait)
-        s = self.board(damage_every=7)
+        # no live stream: the damaged lines are then the same on every run, not a matter of timing
+        s = self.board(damage_every=7, stream=False)
         s.request_list()
         files = self.wait_event("files", 30)
         self.assertEqual([f["size"] for f in files["files"]], [len(self.NEW), len(self.OLD)])
