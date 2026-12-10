@@ -86,10 +86,10 @@ test('track: SI units and rocket axes on the pad', () => {
   assert.equal(tr.brk[0], 1);
 });
 
-test('track: restart, torn record and stall are visible, never bridged', () => {
+test('track: restart and torn record are visible, never bridged; the stall is a late sample', () => {
   const tr = buildTrack(decodeLog(demo), vehicle);
   const kinds = tr.issues.map((i) => i.kind);
-  assert.deepEqual(kinds.filter((k) => ['crc', 'restart', 'gap'].includes(k)).sort(), ['crc', 'gap', 'restart']);
+  assert.deepEqual(kinds.filter((k) => ['crc', 'restart', 'gap', 'late'].includes(k)).sort(), ['crc', 'late', 'restart']);
   assert.equal(tr.segments.length, 2);
   assert.equal(tr.segments[1].timeApproximate, true);
   const restart = tr.issues.find((i) => i.kind === 'restart');
@@ -100,12 +100,56 @@ test('track: restart, torn record and stall are visible, never bridged', () => {
   assert.ok(Math.abs(restart.t2 - demoTruth.restart.first_record_s) < 1.0);
   const first = tr.segments[1].start;
   assert.equal(tr.brk[first], 1);
-  const gap = tr.issues.find((i) => i.kind === 'gap');
+  // the stall is one flash write of 70 ms with the sequence unbroken: a note, and the line is not broken
+  const late = tr.issues.find((i) => i.kind === 'late');
   const shift = restart.t2 - demoTruth.restart.first_record_s; // the stall is after the restart
-  assert.ok(Math.abs(gap.t - shift - demoTruth.stall.from_s) < 0.03);
-  assert.equal(tr.brk[indexAt(tr, gap.t2)], 1);
+  assert.ok(Math.abs(late.t - shift - demoTruth.stall.from_s) < 0.03);
+  assert.equal(tr.brk[indexAt(tr, late.t2)], 0);
   // time never runs backward on the track
   for (let i = 1; i < tr.n; i++) assert.ok(tr.t[i] > tr.t[i - 1], `sample ${i}`);
+});
+
+/** short-flight.bin with every data record from data record k on moved later by ms, and its seq raised by seqJump. */
+function delayed(k, ms, seqJump = 0) {
+  const buf = short.slice();
+  const view = new DataView(buf.buffer);
+  const data = decodeLog(short).records.filter((r) => r.type === 'data');
+  for (const r of data.slice(k)) {
+    view.setUint32(r.offset, r.t_ms + ms, true);
+    view.setUint16(r.offset + 26, (r.seq + seqJump) % 65536, true);
+    reseal(buf, r.offset);
+  }
+  return buildTrack(decodeLog(buf), vehicle);
+}
+
+/** The issue kinds a track has beyond those of the unchanged file. */
+function addedKinds(tr) {
+  const left = buildTrack(decodeLog(short), vehicle).issues.map((i) => i.kind);
+  const out = [];
+  for (const k of tr.issues.map((i) => i.kind)) {
+    const j = left.indexOf(k);
+    if (j >= 0) left.splice(j, 1);
+    else out.push(k);
+  }
+  return out.sort();
+}
+
+test('track: one late sample is a note, a long step or a seq jump is a hole', () => {
+  // one 20 ms step, seq unbroken: 'late', and the line is not broken
+  let tr = delayed(200, 10);
+  assert.deepEqual(addedKinds(tr), ['late']);
+  const late = tr.issues.find((i) => i.kind === 'late');
+  assert.match(late.detail, /^one sample 20 ms after the one before/);
+  assert.equal(tr.brk[indexAt(tr, late.t2)], 0);
+  // 100 ms is still late; 110 ms is a hole, and the line is broken there
+  assert.deepEqual(addedKinds(delayed(200, 90)), ['late']);
+  tr = delayed(200, 100);
+  assert.deepEqual(addedKinds(tr), ['gap']);
+  const gap = tr.issues.find((i) => i.kind === 'gap');
+  assert.match(gap.detail, /no samples for 110 ms/);
+  assert.equal(tr.brk[indexAt(tr, gap.t2)], 1);
+  // a 20 ms step across a seq jump is a hole, and records missing
+  assert.deepEqual(addedKinds(delayed(200, 10, 1)), ['gap', 'seq-gap']);
 });
 
 test('track: duplicated and missing records', () => {

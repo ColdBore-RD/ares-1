@@ -12,11 +12,15 @@
 //   brk      1 when data is missing just before this sample: a plot must lift its pen
 //   bad      1 when the IMU values of this sample are not usable (dead sensor)
 // plus gps fixes, boot segments and a list of issues. Nothing is interpolated: a gap, a
-// failed check or a restart becomes an issue and a break.
+// failed check or a restart becomes an issue and a break. One late sample with an unbroken
+// sequence (a tick held up by a flash write) is an info-level 'late' note, not a break.
 import { DEFAULT_HEADER, AXES_SENSOR, NOT_IN_FLIGHT, ALT_UNKNOWN, FLAG_RESET, FLAG_IMU_FAULT } from './logformat.js';
 import { G0, DEG } from './vehicle.js';
 
 export const HIGH_RATE_MAX_DT = 0.015; // a 100 Hz step, with margin
+export const LATE_MAX_DT = 0.1; // a longer step, or one across a sequence jump, is a hole in the data
+/** Issue kinds that are notes, not problems: shown, but no break and no warning. */
+export const INFO_ISSUES = new Set(['late']);
 const M_PER_DEG = 111320;
 
 export class TrackBuilder {
@@ -185,13 +189,19 @@ export function buildTrack(log, vehicle, source = '') {
         b.issue('seq-gap', lastT, `${(step + 65535) % 65536} records missing (sequence ${last.seq} to ${r.seq})`, t);
         b.breakNext();
       }
-      // A hole inside a 100 Hz run: one long step with normal steps on both sides.
+      // A hole inside a 100 Hz run: one long step with normal steps on both sides. Up to
+      // LATE_MAX_DT with consecutive seq it is one late sample (the sketch reports late ticks).
       const dt = (r.t_ms - last.t_ms) / 1000;
       if (gapCandidate && dt <= HIGH_RATE_MAX_DT) {
-        b.issue('gap', gapCandidate.t0, `no samples for ${Math.round(gapCandidate.dt * 1000)} ms`, gapCandidate.t1);
-        b.brk[gapCandidate.index] = 1;
+        const ms = Math.round(gapCandidate.dt * 1000);
+        if (gapCandidate.step === 1 && gapCandidate.dt <= LATE_MAX_DT) {
+          b.issue('late', gapCandidate.t0, `one sample ${ms} ms after the one before, sequence unbroken`, gapCandidate.t1);
+        } else {
+          b.issue('gap', gapCandidate.t0, `no samples for ${ms} ms`, gapCandidate.t1);
+          b.brk[gapCandidate.index] = 1;
+        }
       }
-      gapCandidate = dt > HIGH_RATE_MAX_DT && prevDt <= HIGH_RATE_MAX_DT ? { t0: lastT, t1: t, dt, index: b.n } : null;
+      gapCandidate = dt > HIGH_RATE_MAX_DT && prevDt <= HIGH_RATE_MAX_DT ? { t0: lastT, t1: t, dt, step, index: b.n } : null;
       prevDt = dt;
     }
     const i = b.push(t, seg, r.seq, r.state, r.flags, r.accel, r.gyro, r.pressure_pa, r.temp_c_x100 / 100, r.vbat_mv / 1000);

@@ -3,7 +3,7 @@
 // value is made up for a time that has no data.
 import { decodeLog, STATES, SOURCE_SYNTHETIC, SOURCE_LIVE } from './logformat.js';
 import { parseCsv } from './csv.js';
-import { buildTrack, indexAt } from './track.js';
+import { buildTrack, indexAt, INFO_ISSUES } from './track.js';
 import { analyze } from './analysis.js';
 import { attitudeTrack, TRUST, TRUST_TEXT } from './attitude.js';
 import { tiltDeg } from './quat.js';
@@ -18,6 +18,7 @@ const ISSUE_NAME = {
   crc: 'Record failed its check', restart: 'Restart', gap: 'Hole in the data', 'seq-gap': 'Records missing',
   duplicate: 'Repeated record', truncated: 'File cut short', 'imu-fault': 'IMU gave no data',
   'accel-limit': 'Accelerometer at its limit', 'gyro-limit': 'Gyro at its limit', header: 'No header record',
+  late: 'Late sample',
 };
 
 /** Join issues of one kind that follow each other closely, so a long fault is one entry. */
@@ -209,13 +210,17 @@ export class ReplayView {
       else tiles.push(tile('Flight time', none, '', 'no landing in this file'));
     }
     // data quality: an icon and words, never a colour alone
-    const n = this.issues.length;
+    // late samples are notes: listed, but they do not make the data unclean
+    const problems = this.issues.filter((s) => !INFO_ISSUES.has(s.kind));
+    const notes = this.issues.length - problems.length;
+    const n = problems.length;
     const q = tile('Data', n ? String(n) : 'Clean', n ? (n === 1 ? 'issue' : 'issues') : '', '');
     const counts = {};
-    for (const s of this.issues) counts[s.kind] = (counts[s.kind] || 0) + 1;
+    for (const s of problems) counts[s.kind] = (counts[s.kind] || 0) + 1;
+    const late = notes ? `${notes} × late sample (a note)` : '';
     q.lastChild.textContent = n
-      ? Object.entries(counts).map(([k, c]) => `${c} × ${ISSUE_NAME[k].toLowerCase()}`).join(', ')
-      : 'no failed checks, holes or restarts';
+      ? [...Object.entries(counts).map(([k, c]) => `${c} × ${ISSUE_NAME[k].toLowerCase()}`), late].filter(Boolean).join(', ')
+      : ['no failed checks, holes or restarts', late].filter(Boolean).join('; ');
     q.classList.add(n ? 's-warn' : 's-good');
     const icon = el('span', 'icon', n ? ICON.warn : ICON.good);
     q.querySelector('.value').prepend(icon, ' ');
@@ -237,7 +242,9 @@ export class ReplayView {
     for (const s of this.issues) {
       const span = s.t2 - s.t > 0.02 ? `${(s.t2 - s.t).toFixed(2)} s without data. ` : '';
       const many = s.count > 1 ? `${s.count} in a row. ` : '';
-      rows.push({ t: s.t, level: 'warn', icon: ICON.warn, title: ISSUE_NAME[s.kind] || s.kind, detail: span + many + s.detail });
+      const info = INFO_ISSUES.has(s.kind);
+      const gap = info ? '' : span; // a late sample is not missing data
+      rows.push({ t: s.t, level: info ? 'off' : 'warn', icon: info ? ICON.off : ICON.warn, title: ISSUE_NAME[s.kind] || s.kind, detail: gap + many + s.detail });
     }
     rows.sort((a, b) => a.t - b.t);
     const host = $('rp-list');
@@ -300,7 +307,7 @@ export class ReplayView {
     const add = (options) => {
       const p = group.add(new TimePlot(host, { ...common, ...options }));
       p.setData(data);
-      p.setOverlays({ bands: an.bands, events, issues: this.issues });
+      p.setOverlays({ bands: an.bands, events, issues: this.issues.filter((s) => !INFO_ISSUES.has(s.kind)) });
       return p;
     };
     add({ strip: true });
