@@ -85,16 +85,20 @@ def parse_file(fields):
 # ---- the flight computer's own status lines (peregrine-1 firmware/flight/flight.ino, header comment) ----
 PAD_FIELDS = ("t_ms", "state", "baro_fault", "gps_fix", "sats", "vbat_mv", "records", "dropped", "late_ticks",
               "reset_reason", "log", "file", "free_kb", "arm_ok", "max_write_ms", "max_gap_ms", "bench_s_left",
-              "self_test", "go", "lora_sent", "lora_errors")
-_PAD_TEXT = {"state", "log"}
+              "self_test", "go", "lora_sent", "lora_errors", "ap")
+_PAD_TEXT = {"state", "log", "ap"}
+_PAD_OPTIONAL = 1   # the last field(s) a line may leave out: firmware from before `ap` sends 21 values
 _WORD = re.compile(r"[A-Za-z_]{1,16}")
 _SIGNED = re.compile(r"-?[0-9]{1,12}")
 
 
 def parse_pad(fields):
     """A `P` line (once a second) as a dict of PAD_FIELDS, or None. `self_test` is -1 while the
-    boot self-test is pending, else the failed-check bits (0: every check passes)."""
-    if len(fields) != 1 + len(PAD_FIELDS) or fields[0] != "P":
+    boot self-test is pending, else the failed-check bits (0: every check passes). `ap` is the state
+    of the board's Wi-Fi access point, a word; a line from older firmware has 21 values and then the
+    dict has no `ap`."""
+    count = len(fields) - 1
+    if not len(PAD_FIELDS) - _PAD_OPTIONAL <= count <= len(PAD_FIELDS) or fields[0] != "P":
         return None
     out = {}
     for name, value in zip(PAD_FIELDS, fields[1:]):
