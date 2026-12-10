@@ -505,6 +505,84 @@ class FilesAndAck(SessionCase):
         self.assertTrue(self.fake.files[1]["downloaded"])
 
 
+class CuePort(ScriptedPort):
+    """Sends samples until cued, then waits in read() (`waiting` is set) and raises OSError when `go`
+    is set, or returns nothing if `quiet` is set: a board unplugged in the middle of a read."""
+
+    def __init__(self):
+        super().__init__([])
+        self.cue, self.waiting, self.go, self.quiet = (threading.Event() for _ in range(4))
+        self.seq = 0
+
+    def read(self, size):
+        if not self.cue.is_set():
+            time.sleep(0.005)
+            self.seq += 1
+            return sample_line(self.seq)
+        self.waiting.set()
+        self.go.wait(5)
+        if self.quiet.is_set():
+            return b""
+        raise OSError("device removed")
+
+
+class StaleRequests(SessionCase):
+    """A request belongs to the connection it was made on: it is never sent to a board connected later."""
+
+    def opener(self, *ports):
+        self.made = list(ports)
+        return lambda device: self.made.pop(0) if self.made else ScriptedPort([])
+
+    def ask_while_reading(self, s, first):
+        s.connect("b0")
+        self.assertTrue(self.link_is("streaming"))
+        first.cue.set()
+        self.assertTrue(first.waiting.wait(5))        # the board thread is inside read(): nothing is taken now
+        s.request_list()
+        s.request_download(0)
+
+    def test_a_request_is_not_sent_to_the_board_that_connects_after_an_unplug(self):
+        first, second = CuePort(), ScriptedPort([sample_line(i) for i in range(30)])
+        s = self.start(self.opener(first, second))
+        self.ask_while_reading(s, first)
+        first.go.set()                                # the port fails before the request is taken
+        self.assertTrue(wait_for(lambda: not self.made))
+        self.assertTrue(self.link_is("streaming"))
+        time.sleep(0.3)
+        self.assertEqual(first.written, b"info\n")
+        self.assertEqual(second.written, b"info\n")   # no dump, no list
+        self.assertEqual([e["state"] for e in self.events("download")], ["error"])
+
+    def test_a_request_is_not_sent_to_another_board(self):
+        first, second = CuePort(), ScriptedPort([sample_line(i) for i in range(30)])
+        allow = boards.Allowlist([{"serial": LISTED, "label": "bench"}, {"serial": OTHER, "label": "spare"}])
+        s = self.start(self.opener(first, second), ports=[("COM9", LISTED), ("COM3", OTHER)], allow=allow)
+        self.ask_while_reading(s, first)
+        s.connect("b1")
+        first.quiet.set()
+        first.go.set()
+        self.assertTrue(wait_for(lambda: not self.made))
+        self.assertTrue(self.link_is("streaming"))
+        time.sleep(0.3)
+        self.assertEqual(second.written, b"info\n")   # no dump, no list
+
+
+class HubQueue(unittest.TestCase):
+    def test_a_page_that_stops_reading_is_dropped_and_its_queue_ends(self):
+        hub = link.Hub()
+        q = hub.subscribe()
+        for i in range(450):
+            hub.publish("samples", {"i": i})
+        items = []
+        while not q.empty():
+            items.append(q.get_nowait())
+        self.assertIs(items[-1], link.Hub.ENDED)
+        self.assertEqual(len(items), 400)
+        self.assertEqual([d["i"] for _e, d in items[:-1]], list(range(1, 400)))
+        hub.publish("samples", {"i": 450})
+        self.assertTrue(q.empty())                    # nothing more after the end
+
+
 class Recording(SessionCase):
     def test_bin_and_csv_names_are_free_together(self):
         with tempfile.TemporaryDirectory() as d:
@@ -644,6 +722,32 @@ class Server(unittest.TestCase):
         conn.close()
         self.assertTrue({"status", "samples"} <= seen, seen)
         self.post("/api/disconnect", {})
+
+
+    def test_a_page_that_falls_behind_is_closed_and_gets_status_again(self):
+        hub = self.app.hub
+        before = set(hub._subs)
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        conn.request("GET", "/api/events", headers={"Host": "127.0.0.1:%d" % self.port})
+        res = conn.getresponse()
+        self.assertTrue(wait_for(lambda: hub._subs - before))
+        (q,) = hub._subs - before
+        big = "x" * 16384
+        for _ in range(20000):                        # the page reads nothing: the socket, then the queue fill up
+            if q not in hub._subs:
+                break
+            hub.publish("filler", {"x": big})
+        self.assertNotIn(q, hub._subs)
+        ended, end = False, time.monotonic() + 15
+        while not ended and time.monotonic() < end:   # what was sent arrives, then the stream ends
+            ended = not res.fp.readline()
+        conn.close()
+        self.assertTrue(ended, "the stream of a dropped page stayed open")
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        conn.request("GET", "/api/events", headers={"Host": "127.0.0.1:%d" % self.port})
+        res = conn.getresponse()
+        self.assertEqual(res.fp.readline().decode().strip(), "event: status")
+        conn.close()
 
 
 class FlightComputerStatus(SessionCase):

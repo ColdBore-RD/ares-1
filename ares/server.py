@@ -188,12 +188,14 @@ def make_handler(app, port):
                 self._event("status", app.session.status())
                 while True:
                     try:
-                        event, data = q.get(timeout=1.0)
+                        item = q.get(timeout=1.0)
                     except queue.Empty:
                         self.wfile.write(b": alive\n\n")   # also finds out that the page has gone
                         self.wfile.flush()
                         continue
-                    self._event(event, data)
+                    if item is link.Hub.ENDED:
+                        return                  # the page fell behind and was dropped: close, so that it connects again
+                    self._event(*item)
             except OSError:
                 pass
             finally:

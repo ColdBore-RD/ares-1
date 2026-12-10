@@ -44,7 +44,10 @@ def open_port(device):
 
 
 class Hub:
-    """Fan-out of events to the connected pages. A page that stops reading is dropped."""
+    """Fan-out of events to the connected pages. A page that stops reading is dropped: its queue
+    then ends with ENDED, so that its stream closes and the browser connects again."""
+
+    ENDED = ("ended", None)        # the last item of a dropped page's queue
 
     def __init__(self):
         self._subs = set()
@@ -67,7 +70,23 @@ class Hub:
             try:
                 q.put_nowait((event, data))
             except queue.Full:
-                self.unsubscribe(q)
+                self._drop(q)
+
+    def _drop(self, q):
+        """Stop sending to this queue and end it with ENDED, making room for it if needed."""
+        with self._lock:
+            if q not in self._subs:
+                return                 # already dropped by another publisher
+            self._subs.discard(q)
+        while True:
+            try:
+                q.put_nowait(self.ENDED)
+                return
+            except queue.Full:
+                try:
+                    q.get_nowait()
+                except queue.Empty:
+                    pass
 
 
 def unique_path(folder, stem, suffix, also=()):
@@ -136,12 +155,22 @@ class Session(threading.Thread):
         entry = self.allow.entry(board_id)        # raises Refused for anything not listed
         self.allow.check(entry["serial"])         # raises Refused for a never-open board
         with self._lock:
+            if self._target is not entry:
+                self._clear_requests()
             self._target = entry
         return entry
 
     def disconnect(self):
         with self._lock:
             self._target = None
+            self._clear_requests()
+
+    def _clear_requests(self):
+        """Forget requests not yet taken by the board thread (call with the lock held): a request
+        belongs to the connection it was made on and is never sent to a board connected later."""
+        self._dl_request = None
+        self._ls_request = False
+        self._rec_request = None
 
     # A board is connected in these states. "downloading" stays shown until the next status update (up to 0.25 s
     # after a download ends), so a request then is taken: the board thread answers "busy" if one is still running.
@@ -249,7 +278,10 @@ class Session(threading.Thread):
                 self._set("error", "Stopped after an internal error (%s). Connect again." % type(e).__name__)
                 self._stop_evt.wait(1.0)
             finally:
-                self._drop_pending()
+                with self._lock:
+                    dl_request, ls_request = self._dl_request, self._ls_request
+                    self._clear_requests()
+                self._drop_pending(dl_request is not None, ls_request)
                 self._close_recording()
                 self.rate_hz = self.imu = None      # values of a closed port are not current
                 try:
@@ -497,13 +529,14 @@ class Session(threading.Thread):
         else:
             ls["prev"], ls["again"] = files, True
 
-    def _drop_pending(self):
-        """The port closed with a command unanswered: say so, so that the page is not left waiting."""
-        if self._dl is not None:
+    def _drop_pending(self, dl_asked=False, ls_asked=False):
+        """The port closed with a command unanswered, or asked for and not yet sent: say so, so that
+        the page is not left waiting."""
+        if self._dl is not None or dl_asked:
             self._dl = None
             self.hub.publish("download", {"state": "error",
                                           "message": "Download failed: the connection to the board ended."})
-        if self._ls is not None:
+        if self._ls is not None or ls_asked:
             self._ls = None
             self.hub.publish("files", {"state": "error",
                                        "message": "The connection to the board ended before the file list arrived."})
