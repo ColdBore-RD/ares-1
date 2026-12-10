@@ -50,7 +50,7 @@ class FakeBoard:
     """Has the few serial-port methods the helper uses: read, write, close."""
 
     def __init__(self, vehicle, log=b"", clock=time.monotonic, seed=7, sketch="demo_board",
-                 damage_every=0, stream=True, files=None, pad=False):
+                 damage_every=0, stream=True, files=None, pad=False, damage_headers=0):
         self.vehicle = vehicle
         # `files`: [(bytes, launch)] with the newest first, for a board that keeps marks.
         self.marks = files is not None
@@ -62,6 +62,7 @@ class FakeBoard:
         self.rng = random.Random(seed)
         self.sketch = sketch
         self.damage_every = damage_every     # for tests: spoil every n-th line
+        self.damage_headers = damage_headers  # for tests: spoil the size line (B) of the first n dump answers
         self.stream = stream
         # `pad`: the status lines of the peregrine-1 flight sketch (P once a second; Q, T and W once),
         # with a failed GPS check and a log in download mode, so that every warning has something to show.
@@ -100,10 +101,10 @@ class FakeBoard:
         self.closed = True
 
     # ---- behaviour ----
-    def _send(self, body):
+    def _send(self, body, spoil=False):
         line = pr.frame(body)
         self.lines += 1
-        if self.damage_every and self.lines % self.damage_every == 0:
+        if spoil or (self.damage_every and self.lines % self.damage_every == 0):
             mid = len(line) // 2
             line = line[:mid] + ("0" if line[mid] != "0" else "1") + line[mid + 1:]
         self.out += line.encode("ascii") + b"\r\n"
@@ -150,7 +151,9 @@ class FakeBoard:
                 return self._send("X,badarg,dump takes numbers")
             if start < 0 or length < 0 or start + length > len(log):
                 return self._send("X,range,outside the file")
-            self._send("B,%d,%d,%08X" % (index, len(log), crc32(log)))
+            spoil = self.damage_headers > 0
+            self.damage_headers -= spoil
+            self._send("B,%d,%d,%08X" % (index, len(log), crc32(log)), spoil)
             for off in range(start, start + length, 32):
                 chunk = log[off:min(off + 32, start + length)]
                 self._send("D,%08X,%s" % (off, chunk.hex().upper()))

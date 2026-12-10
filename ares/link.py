@@ -143,16 +143,20 @@ class Session(threading.Thread):
         with self._lock:
             self._target = None
 
+    # A board is connected in these states. "downloading" stays shown until the next status update (up to 0.25 s
+    # after a download ends), so a request then is taken: the board thread answers "busy" if one is still running.
+    CONNECTED = ("streaming", "silent", "downloading")
+
     def request_download(self, index=0):
         with self._lock:
-            if self._status["link"] not in ("streaming", "silent"):
+            if self._status["link"] not in self.CONNECTED:
                 raise boards.Refused("no board is connected")
             self._dl_request = int(index)
 
     def request_list(self):
         """Ask the board which files it holds. The answer arrives as a "files" event."""
         with self._lock:
-            if self._status["link"] not in ("streaming", "silent"):
+            if self._status["link"] not in self.CONNECTED:
                 raise boards.Refused("no board is connected")
             self._ls_request = True
 
@@ -434,6 +438,13 @@ class Session(threading.Thread):
                                           "received": rx.size - sum(n for _o, n in rx.missing(1 << 30))})
         # a pass is over when the board has sent an end line for every request, or goes quiet
         if not (rx.error or rx.ends >= dl["want_ends"] or now - dl["last"] > DUMP_QUIET_S):
+            return
+        if not rx.error and rx.size is None and dl["stuck"] < 3:
+            # the line with the size was lost (damaged on the wire), so every data line after it was dropped:
+            # ask for the whole file again
+            dl["stuck"] += 1
+            rx.ends, dl["want_ends"], dl["last"] = 0, 1, now
+            port.write(b"dump %d\n" % dl["index"])
             return
         missing = rx.missing()
         left = sum(n for _o, n in missing)
