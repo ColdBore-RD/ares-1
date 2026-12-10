@@ -1,5 +1,7 @@
 """The axis mapping of the Peregrine-1 profile. These are the same cases as the host test of
 the firmware's own mapping, so the two cannot drift apart unnoticed."""
+import json
+import pathlib
 import unittest
 
 from ares import vehicle
@@ -41,6 +43,26 @@ class PeregrineAxes(unittest.TestCase):
                                   "accel_g_per_lsb": 1, "gyro_dps_per_lsb": 1}}
         with self.assertRaises(ValueError):
             vehicle.Vehicle(bad)
+
+
+class RotationCheck(unittest.TestCase):
+    """The same fixture as the JavaScript test: a rotation that is not axis-aligned is accepted, a reflection is not."""
+
+    def test_fixture(self):
+        cases = json.loads((pathlib.Path(__file__).parent / "fixtures" / "rotations.json").read_text("utf-8"))
+        profile = lambda m: {"id": "x", "imu": {"sensor_to_rocket": m, "accel_g_per_lsb": 1, "gyro_dps_per_lsb": 1}}
+        self.assertTrue(cases["accepted"] and cases["refused"])
+        for case in cases["accepted"]:
+            v = vehicle.Vehicle(profile(case["sensor_to_rocket"]))
+            back = v.to_sensor(v.to_rocket((0.25, -3.5, 12.0)))
+            for got, want in zip(back, (0.25, -3.5, 12.0)):
+                self.assertAlmostEqual(got, want, places=9, msg=case["name"])
+        for case in cases["refused"]:
+            with self.assertRaises(ValueError, msg=case["name"]):
+                vehicle.Vehicle(profile(case["sensor_to_rocket"]))
+        nan = [[float("nan"), 0, 0], [0, 1, 0], [0, 0, 1]]
+        with self.assertRaises(ValueError):
+            vehicle.Vehicle(profile(nan))
 
 
 if __name__ == "__main__":

@@ -1,0 +1,11 @@
+{
+  "about": "sensor_to_rocket matrices for the rotation check of ares/vehicle.py and web/js/vehicle.js: the determinant must be +1 within 1e-9",
+  "accepted": [
+    {"name": "30 degrees about Z", "sensor_to_rocket": [[0.8660254037844387, -0.5, 0], [0.5, 0.8660254037844387, 0], [0, 0, 1]]},
+    {"name": "30 degrees about X, then the Peregrine-1 mapping", "sensor_to_rocket": [[-1, 0, 0], [0, -0.5, 0.8660254037844387], [0, 0.8660254037844387, 0.5]]}
+  ],
+  "refused": [
+    {"name": "a reflection", "sensor_to_rocket": [[1, 0, 0], [0, 0, 1], [0, 1, 0]]},
+    {"name": "30 degrees about Z, mirrored", "sensor_to_rocket": [[0.8660254037844387, -0.5, 0], [0.5, 0.8660254037844387, 0], [0, 0, -1]]}
+  ]
+}

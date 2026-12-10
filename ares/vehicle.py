@@ -9,6 +9,7 @@ import pathlib
 
 VEHICLES = pathlib.Path(__file__).resolve().parent.parent / "web" / "vehicles"
 G0 = 9.80665
+DET_TOLERANCE = 1e-9     # a rotation's determinant is +1; a matrix of decimals reaches it only this closely
 
 
 def _det3(m):
@@ -23,7 +24,7 @@ class Vehicle:
         self.id = profile["id"]
         imu = profile["imu"]
         self.matrix = [list(row) for row in imu["sensor_to_rocket"]]  # M[rocket][sensor]
-        if _det3(self.matrix) != 1:
+        if not abs(_det3(self.matrix) - 1) <= DET_TOLERANCE:   # NaN is refused too
             raise ValueError("sensor_to_rocket must be a rotation (determinant +1)")
         self.accel_g_per_lsb = imu["accel_g_per_lsb"]
         self.gyro_dps_per_lsb = imu["gyro_dps_per_lsb"]

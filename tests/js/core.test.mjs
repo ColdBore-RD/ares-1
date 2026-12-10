@@ -47,6 +47,19 @@ test('axis mapping: the same cases as the firmware host test', () => {
   assert.throws(() => new Vehicle({ id: 'x', imu: { sensor_to_rocket: [[1, 0, 0], [0, 0, 1], [0, 1, 0]] } }));
 });
 
+test('rotation check: the same fixture as the Python test', () => {
+  const cases = json('tests/fixtures/rotations.json');
+  const profile = (m) => ({ id: 'x', imu: { sensor_to_rocket: m, accel_g_per_lsb: 1, gyro_dps_per_lsb: 1 } });
+  assert.ok(cases.accepted.length && cases.refused.length);
+  for (const c of cases.accepted) {
+    const v = new Vehicle(profile(c.sensor_to_rocket));
+    const back = v.toSensor(v.toRocket([0.25, -3.5, 12]));
+    [0.25, -3.5, 12].forEach((want, k) => assert.ok(Math.abs(back[k] - want) < 1e-9, c.name));
+  }
+  for (const c of cases.refused) assert.throws(() => new Vehicle(profile(c.sensor_to_rocket)), /rotation/, c.name);
+  assert.throws(() => new Vehicle(profile([[NaN, 0, 0], [0, 1, 0], [0, 0, 1]])), /rotation/);
+});
+
 test('decoder: record counts match what the generator wrote', () => {
   for (const [buf, truth] of [[short, shortTruth], [demo, demoTruth]]) {
     const log = decodeLog(buf);
