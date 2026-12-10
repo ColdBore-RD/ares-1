@@ -154,23 +154,38 @@ class Session(threading.Thread):
         """Hold this board open. Only an allowlist id is accepted: never a port name."""
         entry = self.allow.entry(board_id)        # raises Refused for anything not listed
         self.allow.check(entry["serial"])         # raises Refused for a never-open board
+        cleared = (None, False)
         with self._lock:
             if self._target is not entry:
-                self._clear_requests()
+                cleared = self._clear_requests()
             self._target = entry
+        self._report_cleared(*cleared)
         return entry
 
     def disconnect(self):
         with self._lock:
             self._target = None
-            self._clear_requests()
+            cleared = self._clear_requests()
+        self._report_cleared(*cleared)
 
     def _clear_requests(self):
         """Forget requests not yet taken by the board thread (call with the lock held): a request
-        belongs to the connection it was made on and is never sent to a board connected later."""
+        belongs to the connection it was made on and is never sent to a board connected later.
+        Returns the download and list requests that were forgotten."""
+        cleared = (self._dl_request, self._ls_request)
         self._dl_request = None
         self._ls_request = False
         self._rec_request = None
+        return cleared
+
+    def _report_cleared(self, dl_request, ls_request):
+        """Tell the page that a request it made will not be sent, so that it is not left waiting."""
+        if dl_request is not None:
+            self.hub.publish("download", {"state": "error",
+                                          "message": "Download failed: the connection to the board ended."})
+        if ls_request:
+            self.hub.publish("files", {"state": "error",
+                                       "message": "The connection to the board ended before the file list arrived."})
 
     # A board is connected in these states. "downloading" stays shown until the next status update (up to 0.25 s
     # after a download ends), so a request then is taken: the board thread answers "busy" if one is still running.
@@ -279,9 +294,9 @@ class Session(threading.Thread):
                 self._stop_evt.wait(1.0)
             finally:
                 with self._lock:
-                    dl_request, ls_request = self._dl_request, self._ls_request
-                    self._clear_requests()
-                self._drop_pending(dl_request is not None, ls_request)
+                    cleared = self._clear_requests()
+                self._drop_pending()
+                self._report_cleared(*cleared)
                 self._close_recording()
                 self.rate_hz = self.imu = None      # values of a closed port are not current
                 try:
@@ -529,14 +544,13 @@ class Session(threading.Thread):
         else:
             ls["prev"], ls["again"] = files, True
 
-    def _drop_pending(self, dl_asked=False, ls_asked=False):
-        """The port closed with a command unanswered, or asked for and not yet sent: say so, so that
-        the page is not left waiting."""
-        if self._dl is not None or dl_asked:
+    def _drop_pending(self):
+        """The port closed with a command unanswered: say so, so that the page is not left waiting."""
+        if self._dl is not None:
             self._dl = None
             self.hub.publish("download", {"state": "error",
                                           "message": "Download failed: the connection to the board ended."})
-        if self._ls is not None or ls_asked:
+        if self._ls is not None:
             self._ls = None
             self.hub.publish("files", {"state": "error",
                                        "message": "The connection to the board ended before the file list arrived."})

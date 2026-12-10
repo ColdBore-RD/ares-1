@@ -533,6 +533,14 @@ class StaleRequests(SessionCase):
         self.made = list(ports)
         return lambda device: self.made.pop(0) if self.made else ScriptedPort([])
 
+    def told(self):
+        out = []
+        while not self.q.empty():
+            event, data = self.q.get_nowait()
+            if event in ("download", "files"):
+                out.append((event, data["state"]))
+        return sorted(out)
+
     def ask_while_reading(self, s, first):
         s.connect("b0")
         self.assertTrue(self.link_is("streaming"))
@@ -551,7 +559,7 @@ class StaleRequests(SessionCase):
         time.sleep(0.3)
         self.assertEqual(first.written, b"info\n")
         self.assertEqual(second.written, b"info\n")   # no dump, no list
-        self.assertEqual([e["state"] for e in self.events("download")], ["error"])
+        self.assertEqual(self.told(), [("download", "error"), ("files", "error")])   # the page is told
 
     def test_a_request_is_not_sent_to_another_board(self):
         first, second = CuePort(), ScriptedPort([sample_line(i) for i in range(30)])
@@ -565,6 +573,7 @@ class StaleRequests(SessionCase):
         self.assertTrue(self.link_is("streaming"))
         time.sleep(0.3)
         self.assertEqual(second.written, b"info\n")   # no dump, no list
+        self.assertEqual(self.told(), [("download", "error"), ("files", "error")])   # the page is told
 
 
 class HubQueue(unittest.TestCase):
