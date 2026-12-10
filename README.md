@@ -146,7 +146,7 @@ python -m ares serve --demo
 ```
 
 1. **Live** shows the simulated stream. Try "Record", then "List files" and "Download flight log", then "Open in replay".
-2. **Replay**, "Open the demo flight", shows a made-up flight to 291 m with a restart at ejection, one record that fails its check and one hole in the data, so you can see how the viewer reports them.
+2. **Replay**, "Open the demo flight", shows a made-up flight to 291 m with a restart at ejection, one record that fails its check and one late sample (a 70 ms stall), so you can see how the viewer reports them.
 
 The page marks synthetic data with a badge in both views.
 
