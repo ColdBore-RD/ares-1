@@ -7,6 +7,13 @@ All notable changes to this project are listed here. The format follows [Keep a 
 ### Added
 - Log header part 2 carries the firmware build commit; the CSV has a `# build=` line (`unknown` for a log without it) and the viewer shows it beside the firmware version.
 
+### Fixed
+- A radio frame made with the public test key is refused (`testkey`) whatever the receiver's verdict, and the Radio panel names it.
+- A radio packet at latitude 0, longitude 0 or outside the globe sets no position.
+- One late sample with an unbroken sequence (up to 100 ms) is a note in the Replay view, not a hole in the data.
+- `HEAD /api/events` answers at once; a request silent for 10 s is dropped.
+- A vehicle profile with a rotation that is not axis-aligned is accepted.
+
 ## [0.1.0] - not released
 
 The first version: a proof of concept.

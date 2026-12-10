@@ -76,7 +76,7 @@ This repository holds the viewer only. The firmware for the flight computer and 
 | Radio panel | packets and losses, flight state, self-test, battery, signal and last position with its age, from the frames a ground receiver accepted; the laptop holds no radio key |
 | Replay view | altitude, vertical speed, acceleration, rotation rate, temperature, battery, flight states and events; 3D attitude; summary tiles; a list of every data problem; works from static files and at phone width |
 | Attitude estimate | gyro integration with a gravity reference only while the board is still; it says when it is gyro only, drifting or lost |
-| Synthetic flight generator | writes a complete flight log from a built-in model or from a trajectory table, with optional faults (a restart, a failed record, a hole) |
+| Synthetic flight generator | writes a complete flight log from a built-in model or from a trajectory table, with optional faults (a restart, a failed record, a 70 ms stall) |
 | Simulated board | `--demo` streams samples and serves one flight log with no hardware |
 | Board allowlist | the helper opens only boards whose USB serial number is on your local list |
 | Formats | the [flight log format](docs/log-format.md) and the [USB protocol](docs/usb-protocol.md), both version 1, in use |
