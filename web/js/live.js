@@ -19,6 +19,7 @@ const LINK_TEXT = {
   streaming: ['good', 'Live'], silent: ['warn', 'No valid samples'], downloading: ['warn', 'Downloading'],
   unplugged: ['critical', 'Unplugged'], busy: ['critical', 'Port in use'], error: ['critical', 'Error'],
   refused: ['critical', 'Refused'], idle: ['off', 'Not connected'], lost: ['critical', 'Helper stopped'],
+  connecting: ['warn', 'Connecting'], reconnecting: ['warn', 'Reconnecting'],
 };
 
 /** One stored file as the board listed it. A mark the board did not send is left out, not guessed. */
@@ -101,6 +102,7 @@ export class LiveView {
       this._note(`Saved ${d.bin} and its .csv: ${d.samples} samples.`, d.bin);
     });
     helper.on('lost', () => this._onStatus({ link: 'lost', message: 'The helper stopped. Start it again: python -m ares' }));
+    helper.on('reconnecting', (d) => this._onStatus({ link: 'reconnecting', message: d.message }));
 
     $('live-connect').addEventListener('click', () => this._connectClick());
     $('live-record').addEventListener('click', () => this._command('/api/record', { on: !this.status.recording }));
@@ -255,7 +257,7 @@ export class LiveView {
     const connect = $('live-connect');
     connect.textContent = off ? 'Connect' : 'Disconnect';
     connect.className = off ? 'primary' : '';
-    connect.disabled = link === 'lost' || (off && !boards.length);
+    connect.disabled = link === 'lost' || link === 'reconnecting' || (off && !boards.length);
     const pick = $('live-board');
     pick.hidden = !(off && boards.length > 1);
     const want = boards.map((b) => b.id).join(',');

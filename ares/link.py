@@ -146,6 +146,7 @@ class Session(threading.Thread):
         self._dl_request = None
         self._ls_request = False
         self._rec_request = None
+        self._ready = None             # the entry whose connection takes requests, once it has reported its status
         self._status = {"link": "idle", "message": "Not connected.", "board": None}
         self._reset_counters()
 
@@ -154,12 +155,14 @@ class Session(threading.Thread):
         """Hold this board open. Only an allowlist id is accepted: never a port name."""
         entry = self.allow.entry(board_id)        # raises Refused for anything not listed
         self.allow.check(entry["serial"])         # raises Refused for a never-open board
-        cleared = (None, False)
+        cleared, switched = (None, False), False
         with self._lock:
             if self._target is not entry:
-                cleared = self._clear_requests()
+                cleared, switched = self._clear_requests(), True
             self._target = entry
         self._report_cleared(*cleared)
+        if switched:
+            self._set("connecting", "Connecting to the board.")
         return entry
 
     def disconnect(self):
@@ -171,7 +174,9 @@ class Session(threading.Thread):
     def _clear_requests(self):
         """Forget requests not yet taken by the board thread (call with the lock held): a request
         belongs to the connection it was made on and is never sent to a board connected later.
+        Requests are refused from now until the next connection is ready (see _ready).
         Returns the download and list requests that were forgotten."""
+        self._ready = None
         cleared = (self._dl_request, self._ls_request)
         self._dl_request = None
         self._ls_request = False
@@ -191,17 +196,21 @@ class Session(threading.Thread):
     # after a download ends), so a request then is taken: the board thread answers "busy" if one is still running.
     CONNECTED = ("streaming", "silent", "downloading")
 
+    def _check_ready(self):
+        """Refuse a request unless the connection of the chosen board is ready (call with the lock held). The status
+        alone is not enough: it still shows the previous connection until the new one reports."""
+        if self._ready is None or self._ready is not self._target or self._status["link"] not in self.CONNECTED:
+            raise boards.Refused("no board is connected")
+
     def request_download(self, index=0):
         with self._lock:
-            if self._status["link"] not in self.CONNECTED:
-                raise boards.Refused("no board is connected")
+            self._check_ready()
             self._dl_request = int(index)
 
     def request_list(self):
         """Ask the board which files it holds. The answer arrives as a "files" event."""
         with self._lock:
-            if self._status["link"] not in self.CONNECTED:
-                raise boards.Refused("no board is connected")
+            self._check_ready()
             self._ls_request = True
 
     def record(self, on):
@@ -232,9 +241,16 @@ class Session(threading.Thread):
         self._rec = None
         self.radio = lora.Tracker(None)   # a receiver's packets: counted per connection
 
-    def _set(self, link, message, **extra):
+    def _set(self, link, message, entry=None, **extra):
+        """Set and publish the status. With `entry` (the board thread's own reports), only while that board is still
+        the chosen one: a connection that is ending never reports for the board chosen after it. Its first connected
+        report makes the connection ready for requests."""
         with self._lock:
             target = self._target
+            if entry is not None and target is not entry:
+                return
+            if entry is not None and link in self.CONNECTED:
+                self._ready = entry
             new = {"link": link, "message": message, "synthetic": self.synthetic,
                    "board": ({"id": target["id"], "label": target["label"],
                               "hint": boards.hint(target["serial"])} if target else None),
@@ -371,17 +387,17 @@ class Session(threading.Thread):
                 last_status = now
                 since = now - (self.last_sample_at if self.last_sample_at is not None else opened)
                 if self._dl is not None:
-                    self._set("downloading", "Downloading the flight log.")
+                    self._set("downloading", "Downloading the flight log.", entry)
                 elif since > SILENT_AFTER_S:
                     self.rate_hz = None
                     if self.radio.last_rx_ms is not None:     # a ground receiver: its lines are LoRa frames
-                        self._set("silent", "Connected to a LoRa receiver. It sends no IMU samples.")
+                        self._set("silent", "Connected to a LoRa receiver. It sends no IMU samples.", entry)
                     elif self.info and "odr" not in self.info:   # a sketch with no IMU stream
-                        self._set("silent", "Connected. This firmware sends no live samples.")
+                        self._set("silent", "Connected. This firmware sends no live samples.", entry)
                     else:
-                        self._set("silent", "Connected, but the board sends no valid samples.")
+                        self._set("silent", "Connected, but the board sends no valid samples.", entry)
                 else:
-                    self._set("streaming", "Live.")
+                    self._set("streaming", "Live.", entry)
 
     def _line(self, raw, now):
         raw = raw.strip()

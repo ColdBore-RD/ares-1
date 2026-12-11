@@ -2,12 +2,14 @@
 import http.client
 import json
 import pathlib
+import socket
 import sys
 import tempfile
 import threading
 import time
 import types
 import unittest
+import unittest.mock
 
 from ares import boards, fakeboard, link, logformat as lf, protocol as pr, server, synth, vehicle
 from ares.crc import crc32
@@ -316,6 +318,7 @@ class Download(SessionCase):
         self.addCleanup(tmp.cleanup)
         s = link.Session(link.Hub(), boards.Allowlist([{"serial": LISTED, "label": "bench"}]), VEH, tmp.name,
                          ports=lambda: [], opener=lambda device: None)
+        s._target = s._ready = s.allow.entry("b0")     # a connection that has reported, as the board thread sets it
         s._status = dict(s._status, link="downloading")
         s.request_list()
         s.request_download(0)
@@ -576,6 +579,35 @@ class StaleRequests(SessionCase):
         self.assertEqual(self.told(), [("download", "error"), ("files", "error")])   # the page is told
 
 
+    def test_a_request_is_refused_until_the_newly_chosen_board_is_ready(self):
+        first, second = CuePort(), ScriptedPort([sample_line(i) for i in range(30)])
+        opening, release = threading.Event(), threading.Event()
+
+        def opener(device):
+            if device == "COM9":
+                return first
+            opening.set()
+            release.wait(5)                           # the new port takes its time to open
+            return second
+        allow = boards.Allowlist([{"serial": LISTED, "label": "bench"}, {"serial": OTHER, "label": "spare"}])
+        s = self.start(opener, ports=[("COM9", LISTED), ("COM3", OTHER)], allow=allow)
+        s.connect("b0")
+        self.assertTrue(self.link_is("streaming"))
+        s.connect("b1")
+        self.assertEqual(s.status()["link"], "connecting")   # not the old board's "streaming"
+        with self.assertRaises(boards.Refused):
+            s.request_download(0)                     # at once, before the old connection has ended
+        self.assertTrue(opening.wait(5))
+        for ask in (s.request_download, s.request_list):
+            with self.assertRaises(boards.Refused):
+                ask()                                 # while the new port opens
+        release.set()
+        self.assertTrue(self.link_is("streaming"))
+        s.request_list()                              # the new connection has reported: requests are taken
+        self.assertTrue(wait_for(lambda: b"list\n" in second.written))
+        self.assertNotIn(b"dump", second.written)
+
+
 class HubQueue(unittest.TestCase):
     def test_a_page_that_stops_reading_is_dropped_and_its_queue_ends(self):
         hub = link.Hub()
@@ -747,16 +779,39 @@ class Server(unittest.TestCase):
                 break
             hub.publish("filler", {"x": big})
         self.assertNotIn(q, hub._subs)
-        ended, end = False, time.monotonic() + 15
+        ended, last, end = False, None, time.monotonic() + 15
         while not ended and time.monotonic() < end:   # what was sent arrives, then the stream ends
-            ended = not res.fp.readline()
+            line = res.fp.readline()
+            ended = not line
+            if line.startswith(b"event: "):
+                last = line.decode().strip()
         conn.close()
         self.assertTrue(ended, "the stream of a dropped page stayed open")
+        self.assertEqual(last, "event: ended")        # the page is told why, so that it shows reconnecting
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
         conn.request("GET", "/api/events", headers={"Host": "127.0.0.1:%d" % self.port})
         res = conn.getresponse()
         self.assertEqual(res.fp.readline().decode().strip(), "event: status")
         conn.close()
+
+
+    def test_a_page_that_stops_reading_does_not_hold_its_stream_open(self):
+        # a write the page never reads blocks once the socket is full; the stream must end on its own, before the
+        # queue fills up and well before the page reads again
+        hub = self.app.hub
+        before = set(hub._subs)
+        sock = socket.socket()
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+        sock.connect(("127.0.0.1", self.port))
+        self.addCleanup(sock.close)
+        with unittest.mock.patch.object(server, "STREAM_WRITE_S", 0.5):     # read when the stream starts
+            sock.sendall(b"GET /api/events HTTP/1.1\r\nHost: 127.0.0.1:%d\r\n\r\n" % self.port)
+            self.assertTrue(wait_for(lambda: hub._subs - before))
+        (q,) = hub._subs - before
+        big = {"x": "x" * (1 << 20)}
+        for _ in range(100):                          # 100 MB, far more than the socket holds; far fewer than 400 items
+            hub.publish("filler", big)
+        self.assertTrue(wait_for(lambda: q not in hub._subs, 5), "the stream of a page that stopped reading stayed open")
 
 
 class FlightComputerStatus(SessionCase):

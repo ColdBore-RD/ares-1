@@ -37,7 +37,17 @@ class Helper {
     for (const name of ['status', 'samples', 'download', 'files', 'ack', 'recording', 'pad', 'radio']) {
       es.addEventListener(name, (e) => this._emit(name, JSON.parse(e.data)));
     }
-    es.onerror = () => this._emit('lost'); // the browser tries again by itself
+    // "ended": the helper closes the stream of a page that fell behind. The close that follows is expected, not a
+    // helper that stopped; a second error in a row (the new connection failed) is.
+    let ended = false;
+    es.addEventListener('ended', (e) => {
+      ended = true;
+      this._emit('reconnecting', JSON.parse(e.data));
+    });
+    es.onerror = () => {
+      if (ended) ended = false;
+      else this._emit('lost'); // the browser tries again by itself
+    };
   }
 
   async get(path) {
