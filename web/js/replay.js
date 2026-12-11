@@ -5,7 +5,7 @@ import { decodeLog, STATES, SOURCE_SYNTHETIC, SOURCE_LIVE } from './logformat.js
 import { parseCsv } from './csv.js';
 import { buildTrack, indexAt, INFO_ISSUES } from './track.js';
 import { analyze } from './analysis.js';
-import { attitudeTrack, TRUST, TRUST_TEXT } from './attitude.js';
+import { attitudeTrack, attitudeGapAt, TRUST, TRUST_TEXT } from './attitude.js';
 import { tiltDeg } from './quat.js';
 import { G0, DEG } from './vehicle.js';
 import { TimePlot, PlotGroup } from './plot.js';
@@ -21,12 +21,13 @@ const ISSUE_NAME = {
   late: 'Late sample',
 };
 
-/** Join issues of one kind that follow each other closely, so a long fault is one entry. */
-function mergeIssues(issues) {
+/** Join issues of one kind that follow each other closely, so a long fault is one entry. Restarts and notes
+ * (late samples) stay one entry each: each is counted, and each keeps its own detail. */
+export function mergeIssues(issues) {
   const out = [];
   for (const s of issues) {
     const last = out[out.length - 1];
-    if (last && last.kind === s.kind && s.t - last.t2 < 0.05 && s.kind !== 'restart') {
+    if (last && last.kind === s.kind && s.t - last.t2 < 0.05 && s.kind !== 'restart' && !INFO_ISSUES.has(s.kind)) {
       last.t2 = Math.max(last.t2, s.t2);
       last.count++;
     } else {
@@ -437,19 +438,22 @@ export class ReplayView {
     const i = indexAt(tr, this.tc);
     // in a hole: the last sample before it is not the attitude now
     const hole = this.tc - tr.t[i] > 0.02 && (i === tr.n - 1 || tr.brk[i + 1]);
+    // nor inside a late sample's long step: the plots stay connected, but the estimator did not integrate across it
+    const gap = attitudeGapAt(tr, i, this.tc);
     const q = [this.att.q[4 * i], this.att.q[4 * i + 1], this.att.q[4 * i + 2], this.att.q[4 * i + 3]];
     const trust = this.att.trust[i];
-    const lost = hole || trust === TRUST.LOST;
+    const lost = gap || trust === TRUST.LOST;
     this.view.setAttitude(q, lost);
     let text = TRUST_TEXT[trust];
     if (hole) text = 'No data at this time';
+    else if (gap) text = 'Not known between these samples';
     else if (trust === TRUST.LOST) {
       for (const note of this.att.notes) {
         if (note.index > i) break;
         text = note.text;
       }
     }
-    setChip($('rp-trust'), hole ? 'critical' : trustLevel(trust), text);
+    setChip($('rp-trust'), gap ? 'critical' : trustLevel(trust), text);
     setText($('rp-tilt'), lost ? 'not known' : tiltDeg(q).toFixed(0) + '°');
     setText($('rp-now'), this.fmt(this.tc));
     setText($('rp-state'), hole ? 'NO DATA' : STATES[tr.state[i]] || '?');

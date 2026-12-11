@@ -179,7 +179,15 @@ def make_handler(app, port):
         def _events(self):
             """Server-sent events: status, samples, download progress."""
             if self.command == "HEAD":
-                return self._send(200, b"", "text/event-stream")   # the headers only, never the stream
+                # the headers of the stream only, never the stream. No Content-Length: on a HEAD it would describe
+                # the body of a GET, and the stream has no length
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Connection", "close")
+                self.end_headers()
+                self.close_connection = True
+                return
             self.connection.settimeout(None)   # the stream is long-lived; the 1 s keep-alive finds a gone page
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")

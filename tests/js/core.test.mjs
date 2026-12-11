@@ -9,6 +9,8 @@ import { parseCsv } from '../../web/js/csv.js';
 import { Vehicle, G0, DEG } from '../../web/js/vehicle.js';
 import { buildTrack, indexAt } from '../../web/js/track.js';
 import { analyze } from '../../web/js/analysis.js';
+import { attitudeGapAt, MAX_INTEGRATE_DT } from '../../web/js/attitude.js';
+import { mergeIssues } from '../../web/js/replay.js';
 
 const file = (rel) => fileURLToPath(new URL('../../' + rel, import.meta.url));
 const bytes = (rel) => new Uint8Array(readFileSync(file(rel)));
@@ -163,6 +165,35 @@ test('track: one late sample is a note, a long step or a seq jump is a hole', ()
   assert.equal(tr.brk[indexAt(tr, gap.t2)], 1);
   // a 20 ms step across a seq jump is a hole, and records missing
   assert.deepEqual(addedKinds(delayed(200, 10, 1)), ['gap', 'seq-gap']);
+});
+
+test('replay cursor: inside a late sample too long to integrate, the pose before it is not shown as current', () => {
+  // 60 ms: a late sample (the line is not broken), but longer than the estimator integrates across
+  const tr = delayed(200, 50);
+  const late = tr.issues.find((i) => i.kind === 'late');
+  const i = indexAt(tr, late.t);
+  assert.equal(tr.brk[i + 1], 0);
+  assert.ok(tr.t[i + 1] - tr.t[i] > MAX_INTEGRATE_DT);
+  assert.equal(attitudeGapAt(tr, i, (tr.t[i] + tr.t[i + 1]) / 2), true);
+  assert.equal(attitudeGapAt(tr, i, tr.t[i]), false); // at the sample itself the pose is its own
+  // 20 ms late: integrated across, so the pose holds between the samples
+  const short20 = delayed(200, 10);
+  const j = indexAt(short20, short20.issues.find((x) => x.kind === 'late').t);
+  assert.equal(attitudeGapAt(short20, j, short20.t[j] + 0.019), false);
+  assert.ok(short20.t[j + 1] - short20.t[j] <= MAX_INTEGRATE_DT);
+});
+
+test('replay summary: late samples close together are each counted and keep their own detail', () => {
+  const issues = [
+    { kind: 'late', t: 1.0, t2: 1.02, detail: 'one sample 20 ms after the one before' },
+    { kind: 'late', t: 1.03, t2: 1.1, detail: 'one sample 70 ms after the one before' },
+    { kind: 'crc', t: 2.0, t2: 2.0, detail: 'a' },
+    { kind: 'crc', t: 2.01, t2: 2.01, detail: 'b' },
+  ];
+  const merged = mergeIssues(issues);
+  assert.deepEqual(merged.filter((s) => s.kind === 'late').map((s) => [s.count, s.detail]),
+    [[1, issues[0].detail], [1, issues[1].detail]]);
+  assert.deepEqual(merged.filter((s) => s.kind === 'crc').map((s) => s.count), [2]); // problems still join
 });
 
 test('track: duplicated and missing records', () => {

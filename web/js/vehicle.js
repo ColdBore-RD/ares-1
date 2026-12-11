@@ -6,6 +6,7 @@
 export const G0 = 9.80665;
 export const DEG = Math.PI / 180;
 export const DET_TOLERANCE = 1e-9; // a rotation's determinant is +1; a matrix of decimals reaches it only this closely
+export const ORTHO_TOLERANCE = 1e-9; // and its rows are unit length and perpendicular, to this closeness
 
 function det3(m) {
   return (
@@ -15,13 +16,25 @@ function det3(m) {
   );
 }
 
+/** True for a rotation: rows of unit length, perpendicular to each other (so the transpose is the inverse),
+ * and determinant +1 (a reflection has -1). Both within the tolerances; NaN is refused. Same as ares/vehicle.py. */
+export function isRotation(m) {
+  for (let i = 0; i < 3; i++) {
+    for (let j = 0; j < 3; j++) {
+      const dot = m[i][0] * m[j][0] + m[i][1] * m[j][1] + m[i][2] * m[j][2];
+      if (!(Math.abs(dot - (i === j ? 1 : 0)) <= ORTHO_TOLERANCE)) return false;
+    }
+  }
+  return Math.abs(det3(m) - 1) <= DET_TOLERANCE;
+}
+
 export class Vehicle {
   constructor(profile) {
     this.profile = profile;
     this.id = profile.id;
     this.name = profile.name;
     this.matrix = profile.imu.sensor_to_rocket.map((row) => row.slice()); // M[rocket][sensor]
-    if (!(Math.abs(det3(this.matrix) - 1) <= DET_TOLERANCE)) throw new Error('sensor_to_rocket must be a rotation (determinant +1)');
+    if (!isRotation(this.matrix)) throw new Error('sensor_to_rocket must be a rotation (orthonormal rows, determinant +1)');
     this.accelGPerLsb = profile.imu.accel_g_per_lsb;
     this.gyroDpsPerLsb = profile.imu.gyro_dps_per_lsb;
   }

@@ -52,6 +52,8 @@ class RotationCheck(unittest.TestCase):
         cases = json.loads((pathlib.Path(__file__).parent / "fixtures" / "rotations.json").read_text("utf-8"))
         profile = lambda m: {"id": "x", "imu": {"sensor_to_rocket": m, "accel_g_per_lsb": 1, "gyro_dps_per_lsb": 1}}
         self.assertTrue(cases["accepted"] and cases["refused"])
+        # a case the old exact check (determinant == 1) refused, so the fixture guards the tolerance
+        self.assertTrue(any(vehicle._det3(c["sensor_to_rocket"]) != 1 for c in cases["accepted"]))
         for case in cases["accepted"]:
             v = vehicle.Vehicle(profile(case["sensor_to_rocket"]))
             back = v.to_sensor(v.to_rocket((0.25, -3.5, 12.0)))
