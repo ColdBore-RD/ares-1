@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 import { crc16, crc32 } from '../../web/js/crc.js';
-import { decodeLog, RECORD_SIZE, ALT_UNKNOWN, FLAG_BARO_FAULT, FLAG_NAMES, utcText, firstUtcDate } from '../../web/js/logformat.js';
+import { decodeLog, RECORD_SIZE, ALT_UNKNOWN, FLAG_BARO_FAULT, FLAG_LANDED_PROVISIONAL, FLAG_NAMES, utcText, firstUtcDate } from '../../web/js/logformat.js';
 import { parseCsv } from '../../web/js/csv.js';
 import { Vehicle, G0, DEG } from '../../web/js/vehicle.js';
 import { buildTrack, indexAt } from '../../web/js/track.js';
@@ -366,6 +366,90 @@ test('firmware sample: an unknown GPS altitude is never a number, and the baro-f
   let seen = 0;
   for (const r of log.records) if (r.type === 'data') seen |= r.flags;
   for (let b = 0; b < 8; b++) if (seen >> b & 1) assert.ok(FLAG_NAMES[1 << b], 'flag bit ' + b + ' has a name');
+});
+
+// The flight firmware's state machine and packers with no baro reading (synthetic; the Python tests read the same
+// files): launch at 2 s, an at-rest LANDED at 55 s that carries flag bit 5 (provisional) until 180 s after launch.
+const mark = bytes('tests/fixtures/firmware-landed-mark.bin');
+
+test('provisional LANDED: the .bin and the .csv of the firmware decoder give the same records, bit 5 named', () => {
+  const log = decodeLog(mark);
+  const back = parseCsv(readFileSync(file('tests/fixtures/firmware-landed-mark.csv'), 'utf8'));
+  assert.deepEqual(back.records, log.records.filter((r) => r.type !== 'header'));
+  assert.equal(FLAG_LANDED_PROVISIONAL, 0x20);
+  assert.equal(FLAG_NAMES[FLAG_LANDED_PROVISIONAL], 'landed_provisional');
+  const marked = log.records.filter((r) => r.type === 'data' && r.flags & FLAG_LANDED_PROVISIONAL);
+  assert.deepEqual([...new Set(marked.map((r) => r.state))], [4]);
+  assert.deepEqual([marked[0].t_ms, marked.at(-1).t_ms], [55000, 181000]);
+});
+
+test('provisional LANDED: the landing is the first LANDED record without the mark, not the first LANDED', () => {
+  const an = analyze(buildTrack(decodeLog(mark), vehicle));
+  assert.equal(an.hasBaro, false);
+  assert.equal(an.touchdown, null);
+  const prov = an.events.filter((e) => e.key === 'landed_provisional');
+  assert.deepEqual(prov.map((e) => e.t), [55]);
+  assert.equal(prov[0].label, 'Landing inferred (provisional)');
+  assert.deepEqual(an.events.filter((e) => e.key === 'landed').map((e) => e.t), [182]);
+  assert.deepEqual(an.landed && [an.landed.t, an.landed.atRestT], [182, 55]);
+  assert.ok(an.events.findIndex((e) => e.key === 'landed_provisional') < an.events.findIndex((e) => e.key === 'landed'));
+});
+
+test('provisional LANDED: back to DESCENT on a baro reading, then a landing by the baro', () => {
+  const log = decodeLog(mark);
+  for (const r of log.records) {
+    if (r.type !== 'data') continue;
+    if (r.t_ms >= 60000 && r.t_ms < 70000) { r.state = 3; r.flags &= ~FLAG_LANDED_PROVISIONAL; }
+    else if (r.t_ms >= 70000) r.flags &= ~FLAG_LANDED_PROVISIONAL;
+  }
+  const an = analyze(buildTrack(log, vehicle));
+  assert.deepEqual(an.events.filter((e) => e.key === 'landed_provisional').map((e) => e.t), [55]);
+  assert.deepEqual([an.landed.t, an.landed.atRestT], [70, null]);
+});
+
+test('provisional LANDED: a file that ends while it is provisional has no landing', () => {
+  const log = decodeLog(mark);
+  log.records = log.records.filter((r) => r.type !== 'data' || r.t_ms < 182000);
+  const an = analyze(buildTrack(log, vehicle));
+  assert.equal(an.landed, null);
+  assert.ok(!an.events.some((e) => e.key === 'landed'));
+  assert.equal(an.events.filter((e) => e.key === 'landed_provisional').length, 1);
+  assert.equal(an.flightEndT, null); // the flight view runs to the end of the file, touchdown estimate or not
+});
+
+test('provisional LANDED: the flight view ends at the final landing, else at the touchdown', () => {
+  assert.equal(analyze(buildTrack(decodeLog(mark), vehicle)).flightEndT, 182);
+  const an = analyze(buildTrack(decodeLog(demo), vehicle));
+  assert.equal(an.flightEndT, an.landed.t);
+  assert.equal(an.landed.atRestT, null);
+});
+
+test('provisional LANDED: a revoked one keeps the touchdown as the end; one still open at the end does not', () => {
+  // the demo flight with no final LANDED, and a provisional LANDED in its descent that went back to DESCENT
+  const log = decodeLog(demo);
+  const data = log.records.filter((r) => r.type === 'data');
+  for (const r of data) if (r.state === 4) r.state = 3;
+  const descent = data.filter((r) => r.state === 3);
+  for (const r of descent.slice(5, 8)) { r.state = 4; r.flags |= FLAG_LANDED_PROVISIONAL; }
+  let an = analyze(buildTrack(log, vehicle));
+  assert.equal(an.landed, null);
+  assert.ok(an.touchdown);
+  assert.equal(an.events.filter((e) => e.key === 'landed_provisional').length, 1);
+  assert.equal(an.flightEndT, an.touchdown.t);
+  // the file ends in a provisional LANDED: the flight view runs to the end of the file
+  const last = data.at(-1);
+  last.state = 4; last.flags |= FLAG_LANDED_PROVISIONAL;
+  an = analyze(buildTrack(log, vehicle));
+  assert.ok(an.touchdown);
+  assert.equal(an.flightEndT, null);
+});
+
+test('provisional LANDED: no landing time is carried across missing records', () => {
+  const log = decodeLog(mark);
+  log.records = log.records.filter((r) => r.type !== 'data' || r.t_ms < 59000 || r.t_ms > 61000);
+  const an = analyze(buildTrack(log, vehicle));
+  assert.deepEqual([an.landed.t, an.landed.atRestT], [182, 62]);
+  assert.deepEqual(an.events.filter((e) => e.key === 'landed_provisional').map((e) => e.t), [55, 62]);
 });
 
 /** A header part 2 record (the firmware build commit) with a valid CRC. */

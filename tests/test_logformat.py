@@ -202,13 +202,46 @@ class FirmwareSample(unittest.TestCase):
         hit = [r for r in self.log["records"] if r["type"] == "data" and r["flags"] & lf.FLAG_BARO_FAULT]
         self.assertEqual([(r["pressure_pa"], r["flags"]) for r in hit], [(0, lf.FLAG_LOW_BATT | lf.FLAG_BARO_FAULT)])
 
-    def test_every_flag_bit_in_the_sample_has_a_name(self):
+    def test_every_flag_bit_in_the_samples_has_a_name(self):
         seen = 0
-        for r in self.log["records"]:
+        mark = lf.decode((pathlib.Path(__file__).parent / "fixtures" / "firmware-landed-mark.bin").read_bytes())
+        for r in self.log["records"] + mark["records"]:
             if r["type"] == "data":
                 seen |= r["flags"]
-        self.assertEqual(seen, sum(lf.FLAG_NAMES))      # the sample sets every defined bit
+        self.assertEqual(seen, sum(lf.FLAG_NAMES))      # the two samples together set every defined bit
         self.assertTrue(all(seen >> b & 1 == 0 or (1 << b) in lf.FLAG_NAMES for b in range(8)))
+
+
+class FirmwareLandedMark(unittest.TestCase):
+    """A log written by the flight firmware's state machine and record packers with no baro reading (synthetic):
+    an at-rest LANDED 55 s after power-on, provisional (flag bit 5) until 180 s after the launch at 2 s. The .csv
+    beside it is what the firmware's own decoder writes; the JavaScript tests read the same two files."""
+
+    def setUp(self):
+        base = pathlib.Path(__file__).parent / "fixtures"
+        self.log = lf.decode((base / "firmware-landed-mark.bin").read_bytes())
+        self.csv = (base / "firmware-landed-mark.csv").read_text(encoding="utf-8")
+        self.data = [r for r in self.log["records"] if r["type"] == "data"]
+
+    def test_csv_equals_the_firmware_decoder(self):
+        text = csvio.to_csv(self.log, vehicle.load(), "landed-mark.bin")
+        self.assertEqual(text.splitlines(), self.csv.splitlines())
+
+    def test_the_mark_is_read_and_named(self):
+        self.assertEqual(lf.FLAG_LANDED_PROVISIONAL, 0x20)
+        self.assertEqual(lf.FLAG_NAMES[lf.FLAG_LANDED_PROVISIONAL], "landed_provisional")
+        marked = [r for r in self.data if r["flags"] & lf.FLAG_LANDED_PROVISIONAL]
+        self.assertTrue(marked)
+        self.assertEqual({r["state"] for r in marked}, {lf.STATE_LANDED})
+        self.assertEqual((marked[0]["t_ms"], marked[-1]["t_ms"]), (55000, 181000))
+
+    def test_the_first_landed_record_without_the_mark_is_at_182_s(self):
+        # the landing a reader takes (the viewer's analysis.js; tests/js/core.test.mjs reads the same file)
+        landed = [r for r in self.data if r["state"] == lf.STATE_LANDED]
+        self.assertEqual(landed[0]["t_ms"], 55000)
+        self.assertTrue(landed[0]["flags"] & lf.FLAG_LANDED_PROVISIONAL)
+        final = next(r for r in landed if not r["flags"] & lf.FLAG_LANDED_PROVISIONAL)
+        self.assertEqual(final["t_ms"], 182000)
 
 
 class BuildCommit(unittest.TestCase):

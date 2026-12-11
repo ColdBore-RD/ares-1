@@ -8,6 +8,7 @@ All notable changes to this project are listed here. The format follows [Keep a 
 - The flight computer's status line (`P`) is read with its 22nd value, the Wi-Fi access point state. The helper took only 21 values, so every status line of current firmware was dropped as a bad line and the Live view's flight computer panel stayed empty. A 21-value line of older firmware is still read.
 
 ### Added
+- Log flag bit 5, `landed_provisional`: a LANDED the flight computer inferred with no pressure reading, which may still be in the air. Both readers name it. The Replay view takes the first LANDED record without it as the landing, so the flight view no longer ends 3 s after an early inferred landing and cuts off the rest of a calm descent. Each provisional landing is listed and drawn as "Landing inferred (provisional)". With no pressure data, the flight time runs to the start of the at-rest landing that became final.
 - Log header part 2 carries the firmware build commit; the CSV has a `# build=` line (`unknown` for a log without it) and the viewer shows it beside the firmware version.
 
 ### Fixed
