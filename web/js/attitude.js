@@ -154,10 +154,12 @@ export class AttitudeEstimator {
  */
 /** True when time tc lies after sample i (the sample at or before tc) in an interval the estimator did not
  * integrate across: a hole, or two samples too far apart (a late sample). The pose of sample i is then not the
- * pose at tc, even where the plots stay connected. */
+ * pose at tc from the moment after the sample, even where the plots stay connected. After the last sample,
+ * 20 ms (a step and a margin) still count as its own. */
 export function attitudeGapAt(track, i, tc) {
-  if (!(tc - track.t[i] > 0.02)) return false;
-  return i === track.n - 1 || !!track.brk[i + 1] || track.t[i + 1] - track.t[i] > MAX_INTEGRATE_DT;
+  if (!(tc > track.t[i])) return false;
+  if (i === track.n - 1) return tc - track.t[i] > 0.02;
+  return !!track.brk[i + 1] || track.t[i + 1] - track.t[i] > MAX_INTEGRATE_DT;
 }
 
 export function attitudeTrack(track) {

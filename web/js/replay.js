@@ -37,6 +37,16 @@ export function mergeIssues(issues) {
   return out;
 }
 
+/** The rows the list shows, at most `limit`, in time order. Flight events and warnings come first; notes
+ * (late samples) fill what is left, so that many notes cannot push a warning out of the list. */
+export function pickRows(rows, limit = 200) {
+  const main = rows.filter((r) => !r.note);
+  const notes = rows.filter((r) => r.note);
+  const keep = main.slice(0, limit).concat(notes.slice(0, Math.max(0, limit - main.length)));
+  keep.sort((a, b) => a.t - b.t);
+  return { rows: keep, hidden: rows.length - keep.length, hiddenNotes: notes.length - (keep.length - Math.min(main.length, limit)) };
+}
+
 export class ReplayView {
   constructor(vehicle, helper) {
     this.vehicle = vehicle;
@@ -245,12 +255,13 @@ export class ReplayView {
       const many = s.count > 1 ? `${s.count} in a row. ` : '';
       const info = INFO_ISSUES.has(s.kind);
       const gap = info ? '' : span; // a late sample is not missing data
-      rows.push({ t: s.t, level: info ? 'off' : 'warn', icon: info ? ICON.off : ICON.warn, title: ISSUE_NAME[s.kind] || s.kind, detail: gap + many + s.detail });
+      rows.push({ t: s.t, level: info ? 'off' : 'warn', icon: info ? ICON.off : ICON.warn, title: ISSUE_NAME[s.kind] || s.kind, detail: gap + many + s.detail, note: info });
     }
     rows.sort((a, b) => a.t - b.t);
     const host = $('rp-list');
     host.replaceChildren();
-    for (const r of rows.slice(0, 200)) {
+    const shown = pickRows(rows);
+    for (const r of shown.rows) {
       const b = el('button');
       b.type = 'button';
       b.className = 's-' + r.level;
@@ -262,7 +273,10 @@ export class ReplayView {
       li.append(b);
       host.append(li);
     }
-    if (rows.length > 200) host.append(el('li', 'hint', `and ${rows.length - 200} more`));
+    if (shown.hidden) {
+      const what = shown.hidden === shown.hiddenNotes ? ' late-sample notes' : '';
+      host.append(el('li', 'hint', `and ${shown.hidden} more${what}`));
+    }
   }
 
   _plots() {

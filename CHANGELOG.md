@@ -13,7 +13,7 @@ All notable changes to this project are listed here. The format follows [Keep a 
 ### Fixed
 - A radio frame made with the public test key is refused (`testkey`) whatever the receiver's verdict, and the Radio panel names it.
 - A radio packet at latitude 0, longitude 0 or outside the globe sets no position.
-- One late sample with an unbroken sequence (up to 100 ms) is a note in the Replay view, not a hole in the data. Each late sample is counted and listed on its own. Inside a late step longer than 50 ms the attitude is shown as not known, since it is not integrated across.
+- One late sample with an unbroken sequence (up to 100 ms) is a note in the Replay view, not a hole in the data. Each late sample is counted and listed on its own. Inside a late step longer than 50 ms the attitude is shown as not known, since it is not integrated across. Late-sample notes never push a warning or a flight event out of the list.
 - `HEAD /api/events` answers at once with the stream's headers (no `Content-Length`); a request silent for 10 s is dropped.
 - A vehicle profile with a rotation that is not axis-aligned is accepted, within a tolerance for rounded decimals. A matrix whose rows are not unit length and perpendicular is refused, even with a determinant of +1.
 

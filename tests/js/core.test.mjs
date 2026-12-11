@@ -10,7 +10,7 @@ import { Vehicle, G0, DEG } from '../../web/js/vehicle.js';
 import { buildTrack, indexAt } from '../../web/js/track.js';
 import { analyze } from '../../web/js/analysis.js';
 import { attitudeGapAt, MAX_INTEGRATE_DT } from '../../web/js/attitude.js';
-import { mergeIssues } from '../../web/js/replay.js';
+import { mergeIssues, pickRows } from '../../web/js/replay.js';
 
 const file = (rel) => fileURLToPath(new URL('../../' + rel, import.meta.url));
 const bytes = (rel) => new Uint8Array(readFileSync(file(rel)));
@@ -175,12 +175,25 @@ test('replay cursor: inside a late sample too long to integrate, the pose before
   assert.equal(tr.brk[i + 1], 0);
   assert.ok(tr.t[i + 1] - tr.t[i] > MAX_INTEGRATE_DT);
   assert.equal(attitudeGapAt(tr, i, (tr.t[i] + tr.t[i + 1]) / 2), true);
+  assert.equal(attitudeGapAt(tr, i, tr.t[i] + 0.01), true); // from just after the sample, not 20 ms later
   assert.equal(attitudeGapAt(tr, i, tr.t[i]), false); // at the sample itself the pose is its own
   // 20 ms late: integrated across, so the pose holds between the samples
   const short20 = delayed(200, 10);
   const j = indexAt(short20, short20.issues.find((x) => x.kind === 'late').t);
   assert.equal(attitudeGapAt(short20, j, short20.t[j] + 0.019), false);
   assert.ok(short20.t[j + 1] - short20.t[j] <= MAX_INTEGRATE_DT);
+});
+
+test('replay list: late-sample notes never push a warning or an event out of the list', () => {
+  const notes = Array.from({ length: 300 }, (_, k) => ({ t: k, note: true, title: 'Late sample' }));
+  const rows = [...notes, { t: 299.5, title: 'Restart' }, { t: 0.5, title: 'Launch' }].sort((a, b) => a.t - b.t);
+  const shown = pickRows(rows, 200);
+  assert.equal(shown.rows.length, 200);
+  assert.ok(shown.rows.some((r) => r.title === 'Restart') && shown.rows.some((r) => r.title === 'Launch'));
+  assert.deepEqual(shown.rows.map((r) => r.t), [...shown.rows.map((r) => r.t)].sort((a, b) => a - b)); // in time order
+  assert.equal(shown.hidden, 102);
+  assert.equal(shown.hiddenNotes, 102);
+  assert.deepEqual(pickRows(rows.slice(0, 5), 200).hidden, 0);
 });
 
 test('replay summary: late samples close together are each counted and keep their own detail', () => {
