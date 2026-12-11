@@ -1,0 +1,312 @@
+[
+ {
+  "rx_ms": 1000,
+  "verdict": "ok",
+  "rssi_dbm": -41.2,
+  "snr_db": 9.5,
+  "rejected": {},
+  "lost": 0,
+  "receiver_restarts": 0,
+  "position": null,
+  "packet": {
+   "type": 1,
+   "boot": 7,
+   "seq": 0,
+   "state": 0,
+   "lat_e7": 0,
+   "lon_e7": 0,
+   "gps_alt_m": 0,
+   "baro_agl_m": 0,
+   "sats": 0,
+   "vbat_mv": 4012,
+   "flags": 0,
+   "self_test": 0,
+   "fix_age_s": 255,
+   "state_name": "PAD",
+   "flag_names": [],
+   "failed_checks": []
+  },
+  "gap": 0,
+  "restart": false
+ },
+ {
+  "rx_ms": 3000,
+  "verdict": "ok",
+  "rssi_dbm": -41.8,
+  "snr_db": 9.2,
+  "rejected": {},
+  "lost": 0,
+  "receiver_restarts": 0,
+  "position": {
+   "lat_e7": 43210,
+   "lon_e7": -87650,
+   "age_s": 1,
+   "at_least": false
+  },
+  "packet": {
+   "type": 1,
+   "boot": 7,
+   "seq": 1,
+   "state": 0,
+   "lat_e7": 43210,
+   "lon_e7": -87650,
+   "gps_alt_m": 152,
+   "baro_agl_m": 0,
+   "sats": 9,
+   "vbat_mv": 4012,
+   "flags": 13,
+   "self_test": 0,
+   "fix_age_s": 1,
+   "state_name": "PAD",
+   "flag_names": [
+    "gps_fix",
+    "self_test_done",
+    "go"
+   ],
+   "failed_checks": []
+  },
+  "gap": 0,
+  "restart": false
+ },
+ {
+  "rx_ms": 3500,
+  "verdict": "tag",
+  "rssi_dbm": -30.0,
+  "snr_db": 12.0,
+  "rejected": {
+   "tag": 1
+  },
+  "lost": 0,
+  "receiver_restarts": 0,
+  "position": {
+   "lat_e7": 43210,
+   "lon_e7": -87650,
+   "age_s": 1,
+   "at_least": false
+  }
+ },
+ {
+  "rx_ms": 4000,
+  "verdict": "replay",
+  "rssi_dbm": -41.9,
+  "snr_db": 9.0,
+  "rejected": {
+   "tag": 1,
+   "replay": 1
+  },
+  "lost": 0,
+  "receiver_restarts": 0,
+  "position": {
+   "lat_e7": 43210,
+   "lon_e7": -87650,
+   "age_s": 2,
+   "at_least": false
+  }
+ },
+ {
+  "rx_ms": 90000,
+  "verdict": "ok",
+  "rssi_dbm": -102.1,
+  "snr_db": -7.3,
+  "rejected": {
+   "tag": 1,
+   "replay": 1
+  },
+  "lost": 38,
+  "receiver_restarts": 0,
+  "position": {
+   "lat_e7": 43950,
+   "lon_e7": -87100,
+   "age_s": 254,
+   "at_least": true
+  },
+  "packet": {
+   "type": 1,
+   "boot": 7,
+   "seq": 40,
+   "state": 3,
+   "lat_e7": 43950,
+   "lon_e7": -87100,
+   "gps_alt_m": 231,
+   "baro_agl_m": 84,
+   "sats": 0,
+   "vbat_mv": 3480,
+   "flags": 6,
+   "self_test": 192,
+   "fix_age_s": 254,
+   "state_name": "DESCENT",
+   "flag_names": [
+    "low_batt",
+    "self_test_done"
+   ],
+   "failed_checks": [
+    "storage_low",
+    "battery_low"
+   ]
+  },
+  "gap": 38,
+  "restart": false
+ },
+ {
+  "rx_ms": 92000,
+  "verdict": "length",
+  "rssi_dbm": -110.0,
+  "snr_db": -11.0,
+  "rejected": {
+   "tag": 1,
+   "replay": 1,
+   "length": 1
+  },
+  "lost": 38,
+  "receiver_restarts": 0,
+  "position": {
+   "lat_e7": 43950,
+   "lon_e7": -87100,
+   "age_s": 256,
+   "at_least": true
+  }
+ },
+ {
+  "rx_ms": 94000,
+  "verdict": "type",
+  "rssi_dbm": -100.0,
+  "snr_db": -6.0,
+  "rejected": {
+   "tag": 1,
+   "replay": 1,
+   "length": 1,
+   "type": 1
+  },
+  "lost": 38,
+  "receiver_restarts": 0,
+  "position": {
+   "lat_e7": 43950,
+   "lon_e7": -87100,
+   "age_s": 258,
+   "at_least": true
+  }
+ },
+ {
+  "rx_ms": 96000,
+  "verdict": "radio",
+  "rssi_dbm": -125.0,
+  "snr_db": -18.0,
+  "rejected": {
+   "tag": 1,
+   "replay": 1,
+   "length": 1,
+   "type": 1,
+   "radio": 1
+  },
+  "lost": 38,
+  "receiver_restarts": 0,
+  "position": {
+   "lat_e7": 43950,
+   "lon_e7": -87100,
+   "age_s": 260,
+   "at_least": true
+  }
+ },
+ {
+  "rx_ms": 100000,
+  "verdict": "ok",
+  "rssi_dbm": -90.0,
+  "snr_db": 1.0,
+  "rejected": {
+   "tag": 1,
+   "replay": 1,
+   "length": 1,
+   "type": 1,
+   "radio": 1
+  },
+  "lost": 38,
+  "receiver_restarts": 0,
+  "position": {
+   "lat_e7": 43950,
+   "lon_e7": -87100,
+   "age_s": 264,
+   "at_least": true
+  },
+  "packet": {
+   "type": 1,
+   "boot": 8,
+   "seq": 0,
+   "state": 4,
+   "lat_e7": 0,
+   "lon_e7": 0,
+   "gps_alt_m": 0,
+   "baro_agl_m": 0,
+   "sats": 0,
+   "vbat_mv": 3400,
+   "flags": 2,
+   "self_test": 0,
+   "fix_age_s": 255,
+   "state_name": "LANDED",
+   "flag_names": [
+    "low_batt"
+   ],
+   "failed_checks": []
+  },
+  "gap": 0,
+  "restart": true
+ },
+ {
+  "rx_ms": 105000,
+  "verdict": "ok",
+  "rssi_dbm": -0.5,
+  "snr_db": 0.0,
+  "rejected": {
+   "tag": 1,
+   "replay": 1,
+   "length": 1,
+   "type": 1,
+   "radio": 1
+  },
+  "lost": 65572,
+  "receiver_restarts": 0,
+  "position": {
+   "lat_e7": -5,
+   "lon_e7": 7,
+   "age_s": 0,
+   "at_least": false
+  },
+  "packet": {
+   "type": 1,
+   "boot": 8,
+   "seq": 65535,
+   "state": 4,
+   "lat_e7": -5,
+   "lon_e7": 7,
+   "gps_alt_m": -12,
+   "baro_agl_m": -3,
+   "sats": 255,
+   "vbat_mv": 65535,
+   "flags": 255,
+   "self_test": 255,
+   "fix_age_s": 0,
+   "state_name": "LANDED",
+   "flag_names": [
+    "gps_fix",
+    "low_batt",
+    "self_test_done",
+    "go",
+    "bit4",
+    "bit5",
+    "bit6",
+    "bit7"
+   ],
+   "failed_checks": [
+    "imu_id",
+    "imu_1g",
+    "baro_id",
+    "baro_kpa",
+    "gps",
+    "lora",
+    "storage_low",
+    "battery_low"
+   ]
+  },
+  "gap": 65534,
+  "restart": false
+ }
+]
