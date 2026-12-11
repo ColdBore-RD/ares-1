@@ -77,7 +77,7 @@ test('a frame made with the public test key is named as such, never shown as aut
 // tests/fixtures/rx-lines.txt; tests/test_lora.py fails when it is stale. Here the page reads the same events.
 test('the events the helper makes from the fixture lines are what the panel shows', () => {
   const events = JSON.parse(readFileSync(new URL('../fixtures/rx-events.json', import.meta.url), 'utf8'));
-  assert.equal(events.length, 10);
+  assert.equal(events.length, 11);
   const r = new RadioState();
   const wantEvents = [];
   let last = null;

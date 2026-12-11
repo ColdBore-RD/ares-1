@@ -308,5 +308,49 @@
   },
   "gap": 65534,
   "restart": false
+ },
+ {
+  "rx_ms": 110000,
+  "verdict": "ok",
+  "rssi_dbm": -88.0,
+  "snr_db": 2.5,
+  "rejected": {
+   "tag": 1,
+   "replay": 1,
+   "length": 1,
+   "type": 1,
+   "radio": 1
+  },
+  "lost": 65572,
+  "receiver_restarts": 0,
+  "position": {
+   "lat_e7": -5,
+   "lon_e7": 7,
+   "age_s": 5,
+   "at_least": false
+  },
+  "packet": {
+   "type": 1,
+   "boot": 9,
+   "seq": 0,
+   "state": 4,
+   "lat_e7": 0,
+   "lon_e7": 0,
+   "gps_alt_m": 0,
+   "baro_agl_m": 0,
+   "sats": 5,
+   "vbat_mv": 3390,
+   "flags": 3,
+   "self_test": 0,
+   "fix_age_s": 3,
+   "state_name": "LANDED",
+   "flag_names": [
+    "gps_fix",
+    "low_batt"
+   ],
+   "failed_checks": []
+  },
+  "gap": 0,
+  "restart": true
  }
 ]
