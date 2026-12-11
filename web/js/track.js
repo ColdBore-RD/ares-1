@@ -194,7 +194,8 @@ export function buildTrack(log, vehicle, source = '') {
       const dt = (r.t_ms - last.t_ms) / 1000;
       if (gapCandidate && dt <= HIGH_RATE_MAX_DT) {
         const ms = Math.round(gapCandidate.dt * 1000);
-        if (gapCandidate.step === 1 && gapCandidate.dt <= LATE_MAX_DT) {
+        // a step already broken (a record failed its check in it, say) stays a hole
+        if (gapCandidate.step === 1 && gapCandidate.dt <= LATE_MAX_DT && !b.brk[gapCandidate.index]) {
           b.issue('late', gapCandidate.t0, `one sample ${ms} ms after the one before, sequence unbroken`, gapCandidate.t1);
         } else {
           b.issue('gap', gapCandidate.t0, `no samples for ${ms} ms`, gapCandidate.t1);

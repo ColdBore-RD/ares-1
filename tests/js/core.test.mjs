@@ -9,7 +9,7 @@ import { parseCsv } from '../../web/js/csv.js';
 import { Vehicle, G0, DEG } from '../../web/js/vehicle.js';
 import { buildTrack, indexAt } from '../../web/js/track.js';
 import { analyze } from '../../web/js/analysis.js';
-import { attitudeGapAt, MAX_INTEGRATE_DT } from '../../web/js/attitude.js';
+import { attitudeGapAt, tooFarApart, MAX_INTEGRATE_DT } from '../../web/js/attitude.js';
 import { mergeIssues, pickRows } from '../../web/js/replay.js';
 
 const file = (rel) => fileURLToPath(new URL('../../' + rel, import.meta.url));
@@ -167,6 +167,28 @@ test('track: one late sample is a note, a long step or a seq jump is a hole', ()
   assert.deepEqual(addedKinds(delayed(200, 10, 1)), ['gap', 'seq-gap']);
 });
 
+test('track: a late step that a failed record already broke stays a hole', () => {
+  // a GPS record between two consecutive samples fails its check, and the samples are 30 ms apart
+  const buf = short.slice();
+  const view = new DataView(buf.buffer);
+  const recs = decodeLog(short).records;
+  const g = recs.findIndex((r, k) => k > 150 && r.type === 'gps' && recs[k - 1].type === 'data' && recs[k + 1].type === 'data');
+  assert.equal(recs[g + 1].seq, recs[g - 1].seq + 1);
+  for (const r of recs.slice(g + 1).filter((x) => x.type === 'data')) {
+    view.setUint32(r.offset, r.t_ms + 20, true);
+    reseal(buf, r.offset);
+  }
+  buf[recs[g].offset + 5] ^= 0xff; // damaged, not resealed
+  const kinds = addedKinds(buildTrack(decodeLog(buf), vehicle));
+  assert.ok(kinds.includes('gap') && !kinds.includes('late'), kinds.join(','));
+});
+
+test('attitude: an exact 50 ms step is integrated wherever it falls; a longer one is not', () => {
+  assert.equal(tooFarApart(2.1 - 2.05), false); // 0.050000000000000266
+  assert.equal(tooFarApart(0.05), false);
+  assert.equal(tooFarApart(0.051), true);
+});
+
 test('replay cursor: inside a late sample too long to integrate, the pose before it is not shown as current', () => {
   // 60 ms: a late sample (the line is not broken), but longer than the estimator integrates across
   const tr = delayed(200, 50);
@@ -207,6 +229,13 @@ test('replay summary: late samples close together are each counted and keep thei
   assert.deepEqual(merged.filter((s) => s.kind === 'late').map((s) => [s.count, s.detail]),
     [[1, issues[0].detail], [1, issues[1].detail]]);
   assert.deepEqual(merged.filter((s) => s.kind === 'crc').map((s) => s.count), [2]); // problems still join
+  // a note between two warnings does not split them, and the result is in time order
+  const split = mergeIssues([
+    { kind: 'imu-fault', t: 3.0, t2: 3.0, detail: 'a' },
+    { kind: 'late', t: 3.01, t2: 3.03, detail: 'one sample 20 ms after the one before' },
+    { kind: 'imu-fault', t: 3.04, t2: 3.04, detail: 'b' },
+  ]);
+  assert.deepEqual(split.map((s) => [s.kind, s.count]), [['imu-fault', 2], ['late', 1]]);
 });
 
 test('track: duplicated and missing records', () => {

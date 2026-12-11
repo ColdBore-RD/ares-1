@@ -22,19 +22,25 @@ const ISSUE_NAME = {
 };
 
 /** Join issues of one kind that follow each other closely, so a long fault is one entry. Restarts and notes
- * (late samples) stay one entry each: each is counted, and each keeps its own detail. */
+ * (late samples) stay one entry each: each is counted, and each keeps its own detail. Notes are set aside while
+ * joining, so a note between two warnings does not split them; the result is in time order. */
 export function mergeIssues(issues) {
   const out = [];
+  const notes = [];
   for (const s of issues) {
+    if (INFO_ISSUES.has(s.kind)) {
+      notes.push({ ...s, count: 1 });
+      continue;
+    }
     const last = out[out.length - 1];
-    if (last && last.kind === s.kind && s.t - last.t2 < 0.05 && s.kind !== 'restart' && !INFO_ISSUES.has(s.kind)) {
+    if (last && last.kind === s.kind && s.t - last.t2 < 0.05 && s.kind !== 'restart') {
       last.t2 = Math.max(last.t2, s.t2);
       last.count++;
     } else {
       out.push({ ...s, count: 1 });
     }
   }
-  return out;
+  return out.concat(notes).sort((a, b) => a.t - b.t);
 }
 
 /** The rows the list shows, at most `limit`, in time order. Flight events and warnings come first; notes

@@ -14,6 +14,12 @@ import { saturated } from './track.js';
 
 export const TRUST = Object.freeze({ REF: 0, GYRO: 1, DRIFT: 2, LOST: 3 });
 export const MAX_INTEGRATE_DT = 0.05; // s: samples further apart than this are not integrated across
+
+/** True for a step (s) too long to integrate across. Compared in whole milliseconds, the resolution of the log,
+ * so that an exact 50 ms step counts the same wherever it falls (2.100 - 2.050 is not exactly 0.05). */
+export function tooFarApart(dt) {
+  return Math.round(dt * 1000) > Math.round(MAX_INTEGRATE_DT * 1000);
+}
 export const TRUST_TEXT = [
   'Tilt referenced to gravity',
   'Gyro only',
@@ -159,7 +165,7 @@ export class AttitudeEstimator {
 export function attitudeGapAt(track, i, tc) {
   if (!(tc > track.t[i])) return false;
   if (i === track.n - 1) return tc - track.t[i] > 0.02;
-  return !!track.brk[i + 1] || track.t[i + 1] - track.t[i] > MAX_INTEGRATE_DT;
+  return !!track.brk[i + 1] || tooFarApart(track.t[i + 1] - track.t[i]);
 }
 
 export function attitudeTrack(track) {
@@ -189,7 +195,7 @@ export function attitudeTrack(track) {
       if (newSeg) est.lose('restart: attitude before it is not carried over');
       else est.alignTo(acc);
       est.update(gyr, acc, 0.001, { allowAccel, atLimit });
-    } else if (dt > MAX_INTEGRATE_DT || track.brk[i]) {
+    } else if (tooFarApart(dt) || track.brk[i]) {
       // Too far apart to integrate. What the board did in between is not known, so the
       // attitude is lost here, and it comes back only if the accelerometer can give the tilt.
       est.lose(track.brk[i] ? 'data missing' : 'samples too far apart to integrate');

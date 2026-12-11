@@ -182,7 +182,7 @@ The firmware keeps the last second of 100 Hz records in memory on the pad and wr
 | restart | boot record, RESET flag after the first record, or `t_ms` going backward |
 | records missing | `seq` does not follow |
 | hole in time | one long step (over 15 ms) between two records inside a run of 100 Hz records, when it is over 100 ms or `seq` does not follow |
-| late sample (a note, not a problem) | the same long step, up to and including 100 ms, with `seq` following: one tick held up (a flash write); no record is missing, so the plot is not broken there |
+| late sample (a note, not a problem) | the same long step, up to and including 100 ms, with `seq` following and no record failing its check in it: one tick held up (a flash write); no record is missing, so the plot is not broken there |
 | repeated record | same `seq` and `t_ms` as the record before |
 | file cut short | length not a multiple of 32 |
 | sensor at its limit | a raw count of +32767 or -32768 |
