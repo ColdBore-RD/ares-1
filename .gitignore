@@ -7,6 +7,7 @@
 # the local board allowlist and the private leak-check terms never leave this machine
 /config/boards.local.json
 /tools/leak-terms.local.txt
+/tools/leak-allow-identities.local.txt
 
 # downloads and recordings: a real flight log holds real positions
 /data/

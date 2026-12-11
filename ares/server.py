@@ -20,6 +20,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 WEB = ROOT / "web"
 DATA = ROOT / "data"
 BIND = "127.0.0.1"                      # loopback only, on purpose: do not make this an option
+STREAM_WRITE_S = 5.0                    # an event stream write blocked this long (the page stopped reading) closes it
 _SAFE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$")
 _TYPES = {".js": "text/javascript", ".mjs": "text/javascript", ".json": "application/json",
           ".css": "text/css", ".html": "text/html; charset=utf-8", ".svg": "image/svg+xml",
@@ -195,17 +196,22 @@ def make_handler(app, port):
             self.send_header("Connection", "close")
             self.end_headers()
             self.close_connection = True
+            # a page that stops reading fills the socket and blocks the write: a timeout ends the stream instead
+            self.connection.settimeout(STREAM_WRITE_S)
             q = app.hub.subscribe()
             try:
                 self._event("status", app.session.status())
                 while True:
                     try:
-                        event, data = q.get(timeout=1.0)
+                        item = q.get(timeout=1.0)
                     except queue.Empty:
                         self.wfile.write(b": alive\n\n")   # also finds out that the page has gone
                         self.wfile.flush()
                         continue
-                    self._event(event, data)
+                    if item is link.Hub.ENDED:   # the page fell behind and was dropped: say so, and close
+                        self._event("ended", {"message": "The page fell behind the helper. Reconnecting."})
+                        return                  # the browser connects again and gets the current status
+                    self._event(*item)
             except OSError:
                 pass
             finally:

@@ -144,6 +144,25 @@ class History(unittest.TestCase):
             hits, _ = leak_check.history_hits(["test@invalid"], root)
             self.assertEqual({where for where, *_ in hits}, {"commit identity"})
 
+    def test_accepted_identity_is_left_out_of_the_identity_check_only(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = pathlib.Path(d)
+            self.git(root, "init", "-q")
+            (root / "ok.txt").write_text("nothing here\n", "utf-8")
+            self.git(root, "add", "ok.txt")
+            self.git(root, "commit", "-q", "-m", "mentions test@invalid")
+            hits, _ = leak_check.history_hits(["test@invalid"], root, allowed_identities=["test <test@invalid>"])
+            self.assertEqual({where for where, *_ in hits}, {"commit messages"})
+            hits, _ = leak_check.history_hits(["test@invalid"], root, allowed_identities=["other <x@invalid>"])
+            self.assertIn("commit identity", {where for where, *_ in hits})
+
+    def test_allowed_identities_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = pathlib.Path(d) / "allow.txt"
+            path.write_text("# comment\nSomeone <A@INVALID>\n\n", "utf-8")
+            self.assertEqual(leak_check.load_allowed_identities(path), {"someone <a@invalid>"})
+            self.assertEqual(leak_check.load_allowed_identities(pathlib.Path(d) / "absent.txt"), set())
+
 
 if __name__ == "__main__":
     unittest.main()

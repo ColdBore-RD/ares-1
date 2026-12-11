@@ -44,7 +44,10 @@ def open_port(device):
 
 
 class Hub:
-    """Fan-out of events to the connected pages. A page that stops reading is dropped."""
+    """Fan-out of events to the connected pages. A page that stops reading is dropped: its queue
+    then ends with ENDED, so that its stream closes and the browser connects again."""
+
+    ENDED = ("ended", None)        # the last item of a dropped page's queue
 
     def __init__(self):
         self._subs = set()
@@ -67,7 +70,23 @@ class Hub:
             try:
                 q.put_nowait((event, data))
             except queue.Full:
-                self.unsubscribe(q)
+                self._drop(q)
+
+    def _drop(self, q):
+        """Stop sending to this queue and end it with ENDED, making room for it if needed."""
+        with self._lock:
+            if q not in self._subs:
+                return                 # already dropped by another publisher
+            self._subs.discard(q)
+        while True:
+            try:
+                q.put_nowait(self.ENDED)
+                return
+            except queue.Full:
+                try:
+                    q.get_nowait()
+                except queue.Empty:
+                    pass
 
 
 def unique_path(folder, stem, suffix, also=()):
@@ -127,6 +146,8 @@ class Session(threading.Thread):
         self._dl_request = None
         self._ls_request = False
         self._rec_request = None
+        self._ready = None             # the entry whose connection takes requests, once it has reported its status
+        self._readings_of = None       # the entry whose connection the readings (samples, rate, sketch...) came from
         self._status = {"link": "idle", "message": "Not connected.", "board": None}
         self._reset_counters()
 
@@ -136,32 +157,71 @@ class Session(threading.Thread):
         entry = self.allow.entry(board_id)        # raises Refused for anything not listed
         self.allow.check(entry["serial"])         # raises Refused for a never-open board
         with self._lock:
-            self._target = entry
+            if self._target is not entry:
+                cleared = self._clear_requests()
+                self._target = entry
+                # Set and published under the lock, so that it cannot overwrite a newer report of the new connection.
+                # The readings of the board before are not this board's: none are shown until it reports.
+                self._report_cleared(*cleared)
+                self.hub.publish("status", self._status_locked("connecting", "Connecting to the board."))
         return entry
 
     def disconnect(self):
         with self._lock:
             self._target = None
+            cleared = self._clear_requests()
+        self._report_cleared(*cleared)
+
+    def _clear_requests(self):
+        """Forget requests not yet taken by the board thread (call with the lock held): a request
+        belongs to the connection it was made on and is never sent to a board connected later.
+        Requests are refused from now until the next connection is ready (see _ready).
+        Returns the download, list and recording-start requests that were forgotten."""
+        self._ready = None
+        cleared = (self._dl_request, self._ls_request, self._rec_request is True)
+        self._dl_request = None
+        self._ls_request = False
+        self._rec_request = None
+        return cleared
+
+    def _report_cleared(self, dl_request, ls_request, rec_start=False):
+        """Tell the page that a request it made will not be sent, so that it is not left waiting."""
+        if rec_start:
+            self.hub.publish("recording", {"state": "error",
+                                           "message": "No recording was made: the connection to the board ended."})
+        if dl_request is not None:
+            self.hub.publish("download", {"state": "error",
+                                          "message": "Download failed: the connection to the board ended."})
+        if ls_request:
+            self.hub.publish("files", {"state": "error",
+                                       "message": "The connection to the board ended before the file list arrived."})
 
     # A board is connected in these states. "downloading" stays shown until the next status update (up to 0.25 s
     # after a download ends), so a request then is taken: the board thread answers "busy" if one is still running.
     CONNECTED = ("streaming", "silent", "downloading")
 
+    def _check_ready(self):
+        """Refuse a request unless the connection of the chosen board is ready (call with the lock held). The status
+        alone is not enough: it still shows the previous connection until the new one reports."""
+        if self._ready is None or self._ready is not self._target or self._status["link"] not in self.CONNECTED:
+            raise boards.Refused("no board is connected")
+
     def request_download(self, index=0):
         with self._lock:
-            if self._status["link"] not in self.CONNECTED:
-                raise boards.Refused("no board is connected")
+            self._check_ready()
             self._dl_request = int(index)
 
     def request_list(self):
         """Ask the board which files it holds. The answer arrives as a "files" event."""
         with self._lock:
-            if self._status["link"] not in self.CONNECTED:
-                raise boards.Refused("no board is connected")
+            self._check_ready()
             self._ls_request = True
 
     def record(self, on):
+        """Start or stop recording. Starting is refused until the connection is ready, like a download."""
         with self._lock:
+            if on:
+                self._check_ready()
             self._rec_request = bool(on)
 
     def status(self):
@@ -188,19 +248,39 @@ class Session(threading.Thread):
         self._rec = None
         self.radio = lora.Tracker(None)   # a receiver's packets: counted per connection
 
-    def _set(self, link, message, **extra):
+    def _set(self, link, message, entry=None, **extra):
+        """Set and publish the status. With `entry` (the board thread's own reports), only while that board is still
+        the chosen one: a connection that is ending never reports for the board chosen after it. Its first connected
+        report makes the connection ready for requests. Published under the lock, so that pages get the statuses in
+        the order they were set (Hub.publish takes only its own lock)."""
         with self._lock:
-            target = self._target
-            new = {"link": link, "message": message, "synthetic": self.synthetic,
-                   "board": ({"id": target["id"], "label": target["label"],
-                              "hint": boards.hint(target["serial"])} if target else None),
-                   "sketch": self.info.get("sketch"), "rate_hz": self.rate_hz, "samples": self.samples,
-                   "bad_lines": self.bad_lines, "seq_gaps": self.seq_gaps, "imu": self.imu,
-                   "recording": self._rec["name"] if self._rec else None, **extra}
-            changed = new != self._status
-            self._status = new
-        if changed:
-            self.hub.publish("status", new)
+            if entry is not None and self._target is not entry:
+                return
+            if entry is not None and link in self.CONNECTED:
+                self._ready = entry
+            old = self._status
+            new = self._status_locked(link, message, **extra)
+            if new != old:
+                self.hub.publish("status", new)
+
+    # the board's readings in a status, all unknown: for a board whose connection has not given any
+    NO_READINGS = {"sketch": None, "rate_hz": None, "samples": None, "bad_lines": None, "seq_gaps": None,
+                   "imu": None, "recording": None}
+
+    def _status_locked(self, link, message, **extra):
+        """Make the status the current one and return it (call with the lock held). The readings are shown only
+        under the board they came from; for a board chosen since, they are unknown until its connection opens."""
+        target = self._target
+        if target is None or self._readings_of is not target:
+            extra = {**self.NO_READINGS, **extra}
+        new = {"link": link, "message": message, "synthetic": self.synthetic,
+               "board": ({"id": target["id"], "label": target["label"],
+                          "hint": boards.hint(target["serial"])} if target else None),
+               "sketch": self.info.get("sketch"), "rate_hz": self.rate_hz, "samples": self.samples,
+               "bad_lines": self.bad_lines, "seq_gaps": self.seq_gaps, "imu": self.imu,
+               "recording": self._rec["name"] if self._rec else None, **extra}
+        self._status = new
+        return new
 
     def run(self):
         was_open = False
@@ -239,17 +319,22 @@ class Session(threading.Thread):
                 continue
             was_open = True
             self._reset_counters()
+            with self._lock:
+                self._readings_of = entry
             try:
                 self._serve(port, entry)
             except OSError:
-                self._set("unplugged", "The board was unplugged.")
+                self._set("unplugged", "The board was unplugged.", entry)
                 self._stop_evt.wait(0.3)
             except Exception as e:      # a bug or a hostile line: say so, and let go of the port
                 self.disconnect()
                 self._set("error", "Stopped after an internal error (%s). Connect again." % type(e).__name__)
                 self._stop_evt.wait(1.0)
             finally:
+                with self._lock:
+                    cleared = self._clear_requests()
                 self._drop_pending()
+                self._report_cleared(*cleared)
                 self._close_recording()
                 self.rate_hz = self.imu = None      # values of a closed port are not current
                 try:
@@ -324,17 +409,17 @@ class Session(threading.Thread):
                 last_status = now
                 since = now - (self.last_sample_at if self.last_sample_at is not None else opened)
                 if self._dl is not None:
-                    self._set("downloading", "Downloading the flight log.")
+                    self._set("downloading", "Downloading the flight log.", entry)
                 elif since > SILENT_AFTER_S:
                     self.rate_hz = None
                     if self.radio.last_rx_ms is not None:     # a ground receiver: its lines are LoRa frames
-                        self._set("silent", "Connected to a LoRa receiver. It sends no IMU samples.")
+                        self._set("silent", "Connected to a LoRa receiver. It sends no IMU samples.", entry)
                     elif self.info and "odr" not in self.info:   # a sketch with no IMU stream
-                        self._set("silent", "Connected. This firmware sends no live samples.")
+                        self._set("silent", "Connected. This firmware sends no live samples.", entry)
                     else:
-                        self._set("silent", "Connected, but the board sends no valid samples.")
+                        self._set("silent", "Connected, but the board sends no valid samples.", entry)
                 else:
-                    self._set("streaming", "Live.")
+                    self._set("streaming", "Live.", entry)
 
     def _line(self, raw, now):
         raw = raw.strip()

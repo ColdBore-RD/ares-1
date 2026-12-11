@@ -37,7 +37,29 @@ class Helper {
     for (const name of ['status', 'samples', 'download', 'files', 'ack', 'recording', 'pad', 'radio']) {
       es.addEventListener(name, (e) => this._emit(name, JSON.parse(e.data)));
     }
-    es.onerror = () => this._emit('lost'); // the browser tries again by itself
+    // "ended": the helper closes the stream of a page that fell behind. The close that follows is expected, not a
+    // helper that stopped. A stream can also close with no "ended" (the page stopped reading and a write timed out):
+    // the page shows "reconnecting" at once, then says the helper stopped only if it does not answer and the stream
+    // has not come back meanwhile. The browser reconnects by itself either way.
+    let ended = false;
+    es.addEventListener('ended', (e) => {
+      ended = true;
+      this._emit('reconnecting', JSON.parse(e.data));
+    });
+    es.onerror = async () => {
+      if (ended) {
+        ended = false;
+        return;
+      }
+      this._emit('reconnecting', { message: 'The event stream closed. Reconnecting.' });
+      let up = false;
+      try {
+        up = (await fetch('api/status', { cache: 'no-store' })).ok;
+      } catch (e) {
+        up = false;
+      }
+      if (!up && es.readyState !== EventSource.OPEN) this._emit('lost');
+    };
   }
 
   async get(path) {
