@@ -51,7 +51,7 @@ class FirmwareFixture(unittest.TestCase):
 
     def test_every_line_reads_as_the_firmware_read_it(self):
         want = (FIXTURES / "rx-lines.expect.txt").read_text("ascii").splitlines()
-        self.assertEqual(len(want), 10)
+        self.assertEqual(len(want), 11)
         self.assertEqual(self.canon(TEST_KEY), want)          # the tag checked here again
         # the receiver's verdict trusted: these lines are made with the test key, so only with the opt-in
         self.assertEqual(self.canon(None, allow_test_key=True), want)

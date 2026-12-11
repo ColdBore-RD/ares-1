@@ -8,3 +8,4 @@ type|94000|-1000|-60|32|shown=43950,-87100,>=258
 radio|96000|-1250|-180|0|shown=43950,-87100,>=260
 ok|100000|-900|10|32|8|0|4|0|0|0|0|0|3400|low_batt|-|255|shown=43950,-87100,>=264
 ok|105000|-5|0|32|8|65535|4|-5|7|-12|-3|255|65535|gps_fix+low_batt+self_test_done+go+bit4+bit5+bit6+bit7|imu_id+imu_1g+baro_id+baro_kpa+gps+lora+storage_low+battery_low|0|shown=-5,7,0
+ok|110000|-880|25|32|9|0|4|0|0|0|0|5|3390|gps_fix+low_batt|-|3|shown=-5,7,5
