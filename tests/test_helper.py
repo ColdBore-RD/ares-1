@@ -540,7 +540,7 @@ class StaleRequests(SessionCase):
         out = []
         while not self.q.empty():
             event, data = self.q.get_nowait()
-            if event in ("download", "files"):
+            if event in ("download", "files", "recording"):
                 out.append((event, data["state"]))
         return sorted(out)
 
@@ -551,6 +551,7 @@ class StaleRequests(SessionCase):
         self.assertTrue(first.waiting.wait(5))        # the board thread is inside read(): nothing is taken now
         s.request_list()
         s.request_download(0)
+        s.record(True)
 
     def test_a_request_is_not_sent_to_the_board_that_connects_after_an_unplug(self):
         first, second = CuePort(), ScriptedPort([sample_line(i) for i in range(30)])
@@ -562,7 +563,8 @@ class StaleRequests(SessionCase):
         time.sleep(0.3)
         self.assertEqual(first.written, b"info\n")
         self.assertEqual(second.written, b"info\n")   # no dump, no list
-        self.assertEqual(self.told(), [("download", "error"), ("files", "error")])   # the page is told
+        self.assertFalse(s.status()["recording"])
+        self.assertEqual(self.told(), [("download", "error"), ("files", "error"), ("recording", "error")])   # the page is told
 
     def test_a_request_is_not_sent_to_another_board(self):
         first, second = CuePort(), ScriptedPort([sample_line(i) for i in range(30)])
@@ -576,7 +578,19 @@ class StaleRequests(SessionCase):
         self.assertTrue(self.link_is("streaming"))
         time.sleep(0.3)
         self.assertEqual(second.written, b"info\n")   # no dump, no list
-        self.assertEqual(self.told(), [("download", "error"), ("files", "error")])   # the page is told
+        self.assertFalse(s.status()["recording"])
+        self.assertEqual(self.told(), [("download", "error"), ("files", "error"), ("recording", "error")])   # the page is told
+
+    def test_a_board_chosen_after_another_shows_none_of_its_readings(self):
+        allow = boards.Allowlist([{"serial": LISTED, "label": "bench"}, {"serial": OTHER, "label": "spare"}])
+        s = self.start(lambda device: ScriptedPort([sample_line(i) for i in range(30)]), allow=allow)
+        s.connect("b0")
+        self.assertTrue(wait_for(lambda: s.status()["samples"]))
+        s.connect("b1")                               # not plugged in
+        self.assertTrue(self.link_is("unplugged"))
+        st = s.status()
+        self.assertEqual(st["board"]["id"], "b1")
+        self.assertEqual([st[k] for k in ("samples", "rate_hz", "sketch", "recording")], [None] * 4)
 
 
     def test_a_request_is_refused_until_the_newly_chosen_board_is_ready(self):

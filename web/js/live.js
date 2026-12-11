@@ -99,7 +99,8 @@ export class LiveView {
       $('live-radio').hidden = false;
     });
     helper.on('recording', (d) => {
-      this._note(`Saved ${d.bin} and its .csv: ${d.samples} samples.`, d.bin);
+      if (d.state === 'error') this._note(d.message);
+      else this._note(`Saved ${d.bin} and its .csv: ${d.samples} samples.`, d.bin);
     });
     helper.on('lost', () => this._onStatus({ link: 'lost', message: 'The helper stopped. Start it again: python -m ares' }));
     helper.on('reconnecting', (d) => {

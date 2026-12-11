@@ -39,8 +39,8 @@ class Helper {
     }
     // "ended": the helper closes the stream of a page that fell behind. The close that follows is expected, not a
     // helper that stopped. A stream can also close with no "ended" (the page stopped reading and a write timed out):
-    // then the helper is asked whether it is still there before the page says it stopped. The browser reconnects
-    // by itself either way.
+    // the page shows "reconnecting" at once, then says the helper stopped only if it does not answer and the stream
+    // has not come back meanwhile. The browser reconnects by itself either way.
     let ended = false;
     es.addEventListener('ended', (e) => {
       ended = true;
@@ -51,14 +51,14 @@ class Helper {
         ended = false;
         return;
       }
+      this._emit('reconnecting', { message: 'The event stream closed. Reconnecting.' });
       let up = false;
       try {
         up = (await fetch('api/status', { cache: 'no-store' })).ok;
       } catch (e) {
         up = false;
       }
-      if (up && es.readyState !== EventSource.OPEN) this._emit('reconnecting', { message: 'The event stream closed. Reconnecting.' });
-      else if (!up) this._emit('lost');
+      if (!up && es.readyState !== EventSource.OPEN) this._emit('lost');
     };
   }
 
