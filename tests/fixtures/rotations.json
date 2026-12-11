@@ -1,0 +1,14 @@
+{
+  "about": "sensor_to_rocket matrices for the rotation check of ares/vehicle.py and web/js/vehicle.js: the rows must be orthonormal and the determinant +1, each within 1e-9. The rounded case has a determinant that is not exactly 1 in floating point, so an exact check would refuse it",
+  "accepted": [
+    {"name": "30 degrees about Z", "sensor_to_rocket": [[0.8660254037844387, -0.5, 0], [0.5, 0.8660254037844387, 0], [0, 0, 1]]},
+    {"name": "30 degrees about X, then the Peregrine-1 mapping", "sensor_to_rocket": [[-1, 0, 0], [0, -0.5, 0.8660254037844387], [0, 0.8660254037844387, 0.5]]},
+    {"name": "30 degrees about Z, cosine rounded to 12 places", "sensor_to_rocket": [[0.866025403784, -0.5, 0], [0.5, 0.866025403784, 0], [0, 0, 1]]}
+  ],
+  "refused": [
+    {"name": "a reflection", "sensor_to_rocket": [[1, 0, 0], [0, 0, 1], [0, 1, 0]]},
+    {"name": "30 degrees about Z, mirrored", "sensor_to_rocket": [[0.8660254037844387, -0.5, 0], [0.5, 0.8660254037844387, 0], [0, 0, -1]]},
+    {"name": "a shear whose determinant is +1 within the tolerance", "sensor_to_rocket": [[1.0000000005, 0.2, 0], [0, 1, 0], [0, 0, 1]]},
+    {"name": "30 degrees about Z, cosine rounded to 3 places", "sensor_to_rocket": [[0.866, -0.5, 0], [0.5, 0.866, 0], [0, 0, 1]]}
+  ]
+}

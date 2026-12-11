@@ -9,6 +9,8 @@ import { parseCsv } from '../../web/js/csv.js';
 import { Vehicle, G0, DEG } from '../../web/js/vehicle.js';
 import { buildTrack, indexAt } from '../../web/js/track.js';
 import { analyze } from '../../web/js/analysis.js';
+import { attitudeGapAt, tooFarApart, MAX_INTEGRATE_DT } from '../../web/js/attitude.js';
+import { mergeIssues, pickRows } from '../../web/js/replay.js';
 
 const file = (rel) => fileURLToPath(new URL('../../' + rel, import.meta.url));
 const bytes = (rel) => new Uint8Array(readFileSync(file(rel)));
@@ -45,6 +47,19 @@ test('axis mapping: the same cases as the firmware host test', () => {
   assert.deepEqual(vehicle.toSensor(vehicle.toRocket([0.25, -3.5, 12])), [0.25, -3.5, 12]);
   assert.deepEqual(vehicle.toRocket([-32768, 1024, -7]), [32768, -7, 1024]);
   assert.throws(() => new Vehicle({ id: 'x', imu: { sensor_to_rocket: [[1, 0, 0], [0, 0, 1], [0, 1, 0]] } }));
+});
+
+test('rotation check: the same fixture as the Python test', () => {
+  const cases = json('tests/fixtures/rotations.json');
+  const profile = (m) => ({ id: 'x', imu: { sensor_to_rocket: m, accel_g_per_lsb: 1, gyro_dps_per_lsb: 1 } });
+  assert.ok(cases.accepted.length && cases.refused.length);
+  for (const c of cases.accepted) {
+    const v = new Vehicle(profile(c.sensor_to_rocket));
+    const back = v.toSensor(v.toRocket([0.25, -3.5, 12]));
+    [0.25, -3.5, 12].forEach((want, k) => assert.ok(Math.abs(back[k] - want) < 1e-9, c.name));
+  }
+  for (const c of cases.refused) assert.throws(() => new Vehicle(profile(c.sensor_to_rocket)), /rotation/, c.name);
+  assert.throws(() => new Vehicle(profile([[NaN, 0, 0], [0, 1, 0], [0, 0, 1]])), /rotation/);
 });
 
 test('decoder: record counts match what the generator wrote', () => {
@@ -86,10 +101,10 @@ test('track: SI units and rocket axes on the pad', () => {
   assert.equal(tr.brk[0], 1);
 });
 
-test('track: restart, torn record and stall are visible, never bridged', () => {
+test('track: restart and torn record are visible, never bridged; the stall is a late sample', () => {
   const tr = buildTrack(decodeLog(demo), vehicle);
   const kinds = tr.issues.map((i) => i.kind);
-  assert.deepEqual(kinds.filter((k) => ['crc', 'restart', 'gap'].includes(k)).sort(), ['crc', 'gap', 'restart']);
+  assert.deepEqual(kinds.filter((k) => ['crc', 'restart', 'gap', 'late'].includes(k)).sort(), ['crc', 'late', 'restart']);
   assert.equal(tr.segments.length, 2);
   assert.equal(tr.segments[1].timeApproximate, true);
   const restart = tr.issues.find((i) => i.kind === 'restart');
@@ -100,12 +115,127 @@ test('track: restart, torn record and stall are visible, never bridged', () => {
   assert.ok(Math.abs(restart.t2 - demoTruth.restart.first_record_s) < 1.0);
   const first = tr.segments[1].start;
   assert.equal(tr.brk[first], 1);
-  const gap = tr.issues.find((i) => i.kind === 'gap');
+  // the stall is one flash write of 70 ms with the sequence unbroken: a note, and the line is not broken
+  const late = tr.issues.find((i) => i.kind === 'late');
   const shift = restart.t2 - demoTruth.restart.first_record_s; // the stall is after the restart
-  assert.ok(Math.abs(gap.t - shift - demoTruth.stall.from_s) < 0.03);
-  assert.equal(tr.brk[indexAt(tr, gap.t2)], 1);
+  assert.ok(Math.abs(late.t - shift - demoTruth.stall.from_s) < 0.03);
+  assert.equal(tr.brk[indexAt(tr, late.t2)], 0);
   // time never runs backward on the track
   for (let i = 1; i < tr.n; i++) assert.ok(tr.t[i] > tr.t[i - 1], `sample ${i}`);
+});
+
+/** short-flight.bin with every data record from data record k on moved later by ms, and its seq raised by seqJump. */
+function delayed(k, ms, seqJump = 0) {
+  const buf = short.slice();
+  const view = new DataView(buf.buffer);
+  const data = decodeLog(short).records.filter((r) => r.type === 'data');
+  for (const r of data.slice(k)) {
+    view.setUint32(r.offset, r.t_ms + ms, true);
+    view.setUint16(r.offset + 26, (r.seq + seqJump) % 65536, true);
+    reseal(buf, r.offset);
+  }
+  return buildTrack(decodeLog(buf), vehicle);
+}
+
+/** The issue kinds a track has beyond those of the unchanged file. */
+function addedKinds(tr) {
+  const left = buildTrack(decodeLog(short), vehicle).issues.map((i) => i.kind);
+  const out = [];
+  for (const k of tr.issues.map((i) => i.kind)) {
+    const j = left.indexOf(k);
+    if (j >= 0) left.splice(j, 1);
+    else out.push(k);
+  }
+  return out.sort();
+}
+
+test('track: one late sample is a note, a long step or a seq jump is a hole', () => {
+  // one 20 ms step, seq unbroken: 'late', and the line is not broken
+  let tr = delayed(200, 10);
+  assert.deepEqual(addedKinds(tr), ['late']);
+  const late = tr.issues.find((i) => i.kind === 'late');
+  assert.match(late.detail, /^one sample 20 ms after the one before/);
+  assert.equal(tr.brk[indexAt(tr, late.t2)], 0);
+  // 100 ms is still late; 110 ms is a hole, and the line is broken there
+  assert.deepEqual(addedKinds(delayed(200, 90)), ['late']);
+  tr = delayed(200, 100);
+  assert.deepEqual(addedKinds(tr), ['gap']);
+  const gap = tr.issues.find((i) => i.kind === 'gap');
+  assert.match(gap.detail, /no samples for 110 ms/);
+  assert.equal(tr.brk[indexAt(tr, gap.t2)], 1);
+  // a 20 ms step across a seq jump is a hole, and records missing
+  assert.deepEqual(addedKinds(delayed(200, 10, 1)), ['gap', 'seq-gap']);
+});
+
+test('track: a late step that a failed record already broke stays a hole', () => {
+  // a GPS record between two consecutive samples fails its check, and the samples are 30 ms apart
+  const buf = short.slice();
+  const view = new DataView(buf.buffer);
+  const recs = decodeLog(short).records;
+  const g = recs.findIndex((r, k) => k > 150 && r.type === 'gps' && recs[k - 1].type === 'data' && recs[k + 1].type === 'data');
+  assert.equal(recs[g + 1].seq, recs[g - 1].seq + 1);
+  for (const r of recs.slice(g + 1).filter((x) => x.type === 'data')) {
+    view.setUint32(r.offset, r.t_ms + 20, true);
+    reseal(buf, r.offset);
+  }
+  buf[recs[g].offset + 5] ^= 0xff; // damaged, not resealed
+  const kinds = addedKinds(buildTrack(decodeLog(buf), vehicle));
+  assert.ok(kinds.includes('gap') && !kinds.includes('late'), kinds.join(','));
+});
+
+test('attitude: an exact 50 ms step is integrated wherever it falls; a longer one is not', () => {
+  assert.equal(tooFarApart(2.1 - 2.05), false); // 0.050000000000000266
+  assert.equal(tooFarApart(0.05), false);
+  assert.equal(tooFarApart(0.051), true);
+});
+
+test('replay cursor: inside a late sample too long to integrate, the pose before it is not shown as current', () => {
+  // 60 ms: a late sample (the line is not broken), but longer than the estimator integrates across
+  const tr = delayed(200, 50);
+  const late = tr.issues.find((i) => i.kind === 'late');
+  const i = indexAt(tr, late.t);
+  assert.equal(tr.brk[i + 1], 0);
+  assert.ok(tr.t[i + 1] - tr.t[i] > MAX_INTEGRATE_DT);
+  assert.equal(attitudeGapAt(tr, i, (tr.t[i] + tr.t[i + 1]) / 2), true);
+  assert.equal(attitudeGapAt(tr, i, tr.t[i] + 0.01), true); // from just after the sample, not 20 ms later
+  assert.equal(attitudeGapAt(tr, i, tr.t[i]), false); // at the sample itself the pose is its own
+  // 20 ms late: integrated across, so the pose holds between the samples
+  const short20 = delayed(200, 10);
+  const j = indexAt(short20, short20.issues.find((x) => x.kind === 'late').t);
+  assert.equal(attitudeGapAt(short20, j, short20.t[j] + 0.019), false);
+  assert.ok(short20.t[j + 1] - short20.t[j] <= MAX_INTEGRATE_DT);
+});
+
+test('replay list: late-sample notes never push a warning or an event out of the list', () => {
+  const notes = Array.from({ length: 300 }, (_, k) => ({ t: k, note: true, title: 'Late sample' }));
+  const rows = [...notes, { t: 299.5, title: 'Restart' }, { t: 0.5, title: 'Launch' }].sort((a, b) => a.t - b.t);
+  const shown = pickRows(rows, 200);
+  assert.equal(shown.rows.length, 200);
+  assert.ok(shown.rows.some((r) => r.title === 'Restart') && shown.rows.some((r) => r.title === 'Launch'));
+  assert.deepEqual(shown.rows.map((r) => r.t), [...shown.rows.map((r) => r.t)].sort((a, b) => a - b)); // in time order
+  assert.equal(shown.hidden, 102);
+  assert.equal(shown.hiddenNotes, 102);
+  assert.deepEqual(pickRows(rows.slice(0, 5), 200).hidden, 0);
+});
+
+test('replay summary: late samples close together are each counted and keep their own detail', () => {
+  const issues = [
+    { kind: 'late', t: 1.0, t2: 1.02, detail: 'one sample 20 ms after the one before' },
+    { kind: 'late', t: 1.03, t2: 1.1, detail: 'one sample 70 ms after the one before' },
+    { kind: 'crc', t: 2.0, t2: 2.0, detail: 'a' },
+    { kind: 'crc', t: 2.01, t2: 2.01, detail: 'b' },
+  ];
+  const merged = mergeIssues(issues);
+  assert.deepEqual(merged.filter((s) => s.kind === 'late').map((s) => [s.count, s.detail]),
+    [[1, issues[0].detail], [1, issues[1].detail]]);
+  assert.deepEqual(merged.filter((s) => s.kind === 'crc').map((s) => s.count), [2]); // problems still join
+  // a note between two warnings does not split them, and the result is in time order
+  const split = mergeIssues([
+    { kind: 'imu-fault', t: 3.0, t2: 3.0, detail: 'a' },
+    { kind: 'late', t: 3.01, t2: 3.03, detail: 'one sample 20 ms after the one before' },
+    { kind: 'imu-fault', t: 3.04, t2: 3.04, detail: 'b' },
+  ]);
+  assert.deepEqual(split.map((s) => [s.kind, s.count]), [['imu-fault', 2], ['late', 1]]);
 });
 
 test('track: duplicated and missing records', () => {

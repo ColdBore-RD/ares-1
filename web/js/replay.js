@@ -3,9 +3,9 @@
 // value is made up for a time that has no data.
 import { decodeLog, STATES, SOURCE_SYNTHETIC, SOURCE_LIVE } from './logformat.js';
 import { parseCsv } from './csv.js';
-import { buildTrack, indexAt } from './track.js';
+import { buildTrack, indexAt, INFO_ISSUES } from './track.js';
 import { analyze } from './analysis.js';
-import { attitudeTrack, TRUST, TRUST_TEXT } from './attitude.js';
+import { attitudeTrack, attitudeGapAt, TRUST, TRUST_TEXT } from './attitude.js';
 import { tiltDeg } from './quat.js';
 import { G0, DEG } from './vehicle.js';
 import { TimePlot, PlotGroup } from './plot.js';
@@ -18,12 +18,20 @@ const ISSUE_NAME = {
   crc: 'Record failed its check', restart: 'Restart', gap: 'Hole in the data', 'seq-gap': 'Records missing',
   duplicate: 'Repeated record', truncated: 'File cut short', 'imu-fault': 'IMU gave no data',
   'accel-limit': 'Accelerometer at its limit', 'gyro-limit': 'Gyro at its limit', header: 'No header record',
+  late: 'Late sample',
 };
 
-/** Join issues of one kind that follow each other closely, so a long fault is one entry. */
-function mergeIssues(issues) {
+/** Join issues of one kind that follow each other closely, so a long fault is one entry. Restarts and notes
+ * (late samples) stay one entry each: each is counted, and each keeps its own detail. Notes are set aside while
+ * joining, so a note between two warnings does not split them; the result is in time order. */
+export function mergeIssues(issues) {
   const out = [];
+  const notes = [];
   for (const s of issues) {
+    if (INFO_ISSUES.has(s.kind)) {
+      notes.push({ ...s, count: 1 });
+      continue;
+    }
     const last = out[out.length - 1];
     if (last && last.kind === s.kind && s.t - last.t2 < 0.05 && s.kind !== 'restart') {
       last.t2 = Math.max(last.t2, s.t2);
@@ -32,7 +40,17 @@ function mergeIssues(issues) {
       out.push({ ...s, count: 1 });
     }
   }
-  return out;
+  return out.concat(notes).sort((a, b) => a.t - b.t);
+}
+
+/** The rows the list shows, at most `limit`, in time order. Flight events and warnings come first; notes
+ * (late samples) fill what is left, so that many notes cannot push a warning out of the list. */
+export function pickRows(rows, limit = 200) {
+  const main = rows.filter((r) => !r.note);
+  const notes = rows.filter((r) => r.note);
+  const keep = main.slice(0, limit).concat(notes.slice(0, Math.max(0, limit - main.length)));
+  keep.sort((a, b) => a.t - b.t);
+  return { rows: keep, hidden: rows.length - keep.length, hiddenNotes: notes.length - (keep.length - Math.min(main.length, limit)) };
 }
 
 export class ReplayView {
@@ -209,13 +227,17 @@ export class ReplayView {
       else tiles.push(tile('Flight time', none, '', 'no landing in this file'));
     }
     // data quality: an icon and words, never a colour alone
-    const n = this.issues.length;
+    // late samples are notes: listed, but they do not make the data unclean
+    const problems = this.issues.filter((s) => !INFO_ISSUES.has(s.kind));
+    const notes = this.issues.length - problems.length;
+    const n = problems.length;
     const q = tile('Data', n ? String(n) : 'Clean', n ? (n === 1 ? 'issue' : 'issues') : '', '');
     const counts = {};
-    for (const s of this.issues) counts[s.kind] = (counts[s.kind] || 0) + 1;
+    for (const s of problems) counts[s.kind] = (counts[s.kind] || 0) + 1;
+    const late = notes ? `${notes} × late sample (a note)` : '';
     q.lastChild.textContent = n
-      ? Object.entries(counts).map(([k, c]) => `${c} × ${ISSUE_NAME[k].toLowerCase()}`).join(', ')
-      : 'no failed checks, holes or restarts';
+      ? [...Object.entries(counts).map(([k, c]) => `${c} × ${ISSUE_NAME[k].toLowerCase()}`), late].filter(Boolean).join(', ')
+      : ['no failed checks, holes or restarts', late].filter(Boolean).join('; ');
     q.classList.add(n ? 's-warn' : 's-good');
     const icon = el('span', 'icon', n ? ICON.warn : ICON.good);
     q.querySelector('.value').prepend(icon, ' ');
@@ -237,12 +259,15 @@ export class ReplayView {
     for (const s of this.issues) {
       const span = s.t2 - s.t > 0.02 ? `${(s.t2 - s.t).toFixed(2)} s without data. ` : '';
       const many = s.count > 1 ? `${s.count} in a row. ` : '';
-      rows.push({ t: s.t, level: 'warn', icon: ICON.warn, title: ISSUE_NAME[s.kind] || s.kind, detail: span + many + s.detail });
+      const info = INFO_ISSUES.has(s.kind);
+      const gap = info ? '' : span; // a late sample is not missing data
+      rows.push({ t: s.t, level: info ? 'off' : 'warn', icon: info ? ICON.off : ICON.warn, title: ISSUE_NAME[s.kind] || s.kind, detail: gap + many + s.detail, note: info });
     }
     rows.sort((a, b) => a.t - b.t);
     const host = $('rp-list');
     host.replaceChildren();
-    for (const r of rows.slice(0, 200)) {
+    const shown = pickRows(rows);
+    for (const r of shown.rows) {
       const b = el('button');
       b.type = 'button';
       b.className = 's-' + r.level;
@@ -254,7 +279,10 @@ export class ReplayView {
       li.append(b);
       host.append(li);
     }
-    if (rows.length > 200) host.append(el('li', 'hint', `and ${rows.length - 200} more`));
+    if (shown.hidden) {
+      const what = shown.hidden === shown.hiddenNotes ? ' late-sample notes' : '';
+      host.append(el('li', 'hint', `and ${shown.hidden} more${what}`));
+    }
   }
 
   _plots() {
@@ -300,7 +328,7 @@ export class ReplayView {
     const add = (options) => {
       const p = group.add(new TimePlot(host, { ...common, ...options }));
       p.setData(data);
-      p.setOverlays({ bands: an.bands, events, issues: this.issues });
+      p.setOverlays({ bands: an.bands, events, issues: this.issues.filter((s) => !INFO_ISSUES.has(s.kind)) });
       return p;
     };
     add({ strip: true });
@@ -430,19 +458,22 @@ export class ReplayView {
     const i = indexAt(tr, this.tc);
     // in a hole: the last sample before it is not the attitude now
     const hole = this.tc - tr.t[i] > 0.02 && (i === tr.n - 1 || tr.brk[i + 1]);
+    // nor inside a late sample's long step: the plots stay connected, but the estimator did not integrate across it
+    const gap = attitudeGapAt(tr, i, this.tc);
     const q = [this.att.q[4 * i], this.att.q[4 * i + 1], this.att.q[4 * i + 2], this.att.q[4 * i + 3]];
     const trust = this.att.trust[i];
-    const lost = hole || trust === TRUST.LOST;
+    const lost = gap || trust === TRUST.LOST;
     this.view.setAttitude(q, lost);
     let text = TRUST_TEXT[trust];
     if (hole) text = 'No data at this time';
+    else if (gap) text = 'Not known between these samples';
     else if (trust === TRUST.LOST) {
       for (const note of this.att.notes) {
         if (note.index > i) break;
         text = note.text;
       }
     }
-    setChip($('rp-trust'), hole ? 'critical' : trustLevel(trust), text);
+    setChip($('rp-trust'), gap ? 'critical' : trustLevel(trust), text);
     setText($('rp-tilt'), lost ? 'not known' : tiltDeg(q).toFixed(0) + '°');
     setText($('rp-now'), this.fmt(this.tc));
     setText($('rp-state'), hole ? 'NO DATA' : STATES[tr.state[i]] || '?');

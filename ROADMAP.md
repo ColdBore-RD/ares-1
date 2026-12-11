@@ -1,6 +1,6 @@
 # Roadmap
 
-Version 1 is a proof of concept: a live view, a download and a replay. This page lists what could come next. Nothing here is built, and nothing here is a promise.
+Version 1 is a proof of concept: a live view, a download, a replay with summary tiles, a flight computer status panel and a radio panel. This page lists what could come next. A few entries are started, and each of those says what is built and what is left; the rest are not built. Nothing here is a promise.
 
 Each idea has the same five lines:
 
@@ -47,6 +47,8 @@ Two small ones fit beside these. The bench calibration assistant (1.1) should co
 - **You see:** one card: apogee, burn time, peak acceleration, maximum speed, time to apogee, speed at ejection, descent rate, flight time, lowest battery voltage, data quality. Each value has a plus-or-minus. The card can be saved as a picture.
 - **Needs:** the existing analysis, plus an error model for each value.
 - **Honest?** Yes, when the error is shown. Barometer altitude assumes a standard atmosphere: a pad temperature 15 degrees C away from standard changes the altitude by about 5 %. The card asks for the pad temperature and corrects for it. The board's own temperature is not the air temperature.
+- **Built:** summary tiles in the Replay view: apogee, peak acceleration, maximum vertical speed, descent rate, flight time and data quality.
+- **Left:** the plus-or-minus on each value, the pad temperature correction, the other values, and saving the card as a picture.
 - **Effort:** S.
 - **Unlocked by:** Bench, then Flight 1.
 
@@ -186,6 +188,8 @@ Two small ones fit beside these. The bench calibration assistant (1.1) should co
 - **You see:** during the flight: state, altitude and the last position from the radio. During the descent: a predicted landing point with a circle of doubt that shrinks. After landing: distance and bearing to walk.
 - **Needs:** a ground receiver board that passes LoRa packets to USB as checksummed lines (a new line type in the USB protocol), and packets that hold position, altitude and state. The landing prediction uses the drift measured so far and the descent rate.
 - **Honest?** Position at one packet per second or slower: yes. The radio often loses the rocket near the ground, so the last packet is from the air; the prediction covers the gap. A phone in the field would need the page served to it over a network, which today's helper refuses on purpose. That is a decision, not a detail.
+- **Built:** the receiver line type (`L` in the USB protocol) and the Radio panel in the Live view: packets and losses, flight state, self-test, battery, signal, and the last position with its age, from the frames the receiver accepted.
+- **Left:** the landing prediction with its circle of doubt, distance and bearing to walk, and a test with real hardware.
 - **Effort:** L (it includes receiver firmware).
 - **Unlocked by:** Radio.
 
@@ -193,6 +197,8 @@ Two small ones fit beside these. The bench calibration assistant (1.1) should co
 - **You see:** a go / no-go board before launch: battery, GPS fix and satellites, sensors alive, log space, flight state, pad pressure steady, radio signal. A preflight checklist with a time stamp per step. Wind is typed in from a hand meter.
 - **Needs:** a self-test packet from the flight computer over the radio or USB.
 - **Honest?** It shows what the flight computer reports. A green board means the electronics answered. It does not mean the flight is safe: the range safety rules and the launch officer decide that.
+- **Built:** the flight computer panel in the Live view, fed over USB by the status lines `P` and `Q` (and `T`, `W`): flight state, log state, free flash, arm check, the self-test with the failed checks by name, and the last warning. The Radio panel shows the self-test and go flag from the radio packets.
+- **Left:** the go / no-go board as one view, pad pressure steady, the timed checklist, wind typed in, and a test with real hardware.
 - **Effort:** M.
 - **Unlocked by:** Radio (or USB on the pad for a first version).
 
@@ -225,6 +231,8 @@ Two small ones fit beside these. The bench calibration assistant (1.1) should co
 - **You see:** a profile editor: sensor scales, airframe size for the 3D model, mass. A wizard finds the sensor-to-rocket axis mapping: stand the rocket nose up, then lay it on a marked side.
 - **Needs:** a schema for the profile file that exists today.
 - **Honest?** Yes. The wizard refuses a mapping that is not a rotation.
+- **Built:** the profile file (`web/vehicles/`) with sensor scales and the axis mapping, read by the helper and the page, which both refuse a mapping that is not a rotation (determinant +1, to within 1e-9).
+- **Left:** the schema, the editor and the axis wizard.
 - **Effort:** M.
 - **Unlocked by:** Bench.
 

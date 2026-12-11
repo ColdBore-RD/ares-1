@@ -2,11 +2,17 @@
 // per frame (ares/lora.py, Tracker.event). No page code here, so the tests run it in node.
 // Rules (the receiver's, kept here too):
 // - Values and the position come only from frames that count (verdict "ok", new counter).
-// - A rejected frame is shown as a reject with its reason and changes nothing else.
+// - A rejected frame is shown as a reject with its reason and changes nothing else. A frame made
+//   with the public test key ("testkey") is never authentic, whatever the receiver said.
 // - A gap in seq is shown as a gap; a new boot as a restart. Nothing is drawn across them.
 // - Before the first position the panel says none. An age of 254 s or more is shown as ">=".
 
 export const AGE_MAX = 254;
+
+/** Reject reasons that need more than their code word. */
+export const REJECT_TEXT = {
+  testkey: { text: 'test key', level: 'critical', note: 'made with the public test key: not for the field' },
+};
 
 export class RadioState {
   constructor() {
@@ -48,9 +54,12 @@ export class RadioState {
     const e = this.last;
     const latest = this.latest;
     const rejects = latest ? Object.entries(latest.rejected).map(([r, n]) => `${r} ${n}`).join(', ') : '';
-    const lastReject = this.reject
-      ? { text: this.reject.reason, level: 'warn', note: `${Math.floor((nowMs - this.reject.at) / 1000)} s ago · all: ${rejects}` }
-      : { text: 'none', level: 'good', note: '' };
+    let lastReject = { text: 'none', level: 'good', note: '' };
+    if (this.reject) {
+      const named = REJECT_TEXT[this.reject.reason] || { text: this.reject.reason, level: 'warn', note: '' };
+      const when = `${Math.floor((nowMs - this.reject.at) / 1000)} s ago · all: ${rejects}`;
+      lastReject = { text: named.text, level: named.level, note: named.note ? `${named.note} · ${when}` : when };
+    }
     if (!e) {
       const cells = { packets: blank, state: blank, test: blank, battery: blank, signal: blank, reject: lastReject };
       cells.position = { text: 'none', level: 'off', note: 'no position received yet' };

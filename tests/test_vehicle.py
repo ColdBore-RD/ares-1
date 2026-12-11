@@ -45,6 +45,28 @@ class PeregrineAxes(unittest.TestCase):
             vehicle.Vehicle(bad)
 
 
+class RotationCheck(unittest.TestCase):
+    """The same fixture as the JavaScript test: a rotation that is not axis-aligned is accepted, a reflection is not."""
+
+    def test_fixture(self):
+        cases = json.loads((pathlib.Path(__file__).parent / "fixtures" / "rotations.json").read_text("utf-8"))
+        profile = lambda m: {"id": "x", "imu": {"sensor_to_rocket": m, "accel_g_per_lsb": 1, "gyro_dps_per_lsb": 1}}
+        self.assertTrue(cases["accepted"] and cases["refused"])
+        # a case the old exact check (determinant == 1) refused, so the fixture guards the tolerance
+        self.assertTrue(any(vehicle._det3(c["sensor_to_rocket"]) != 1 for c in cases["accepted"]))
+        for case in cases["accepted"]:
+            v = vehicle.Vehicle(profile(case["sensor_to_rocket"]))
+            back = v.to_sensor(v.to_rocket((0.25, -3.5, 12.0)))
+            for got, want in zip(back, (0.25, -3.5, 12.0)):
+                self.assertAlmostEqual(got, want, places=9, msg=case["name"])
+        for case in cases["refused"]:
+            with self.assertRaises(ValueError, msg=case["name"]):
+                vehicle.Vehicle(profile(case["sensor_to_rocket"]))
+        nan = [[float("nan"), 0, 0], [0, 1, 0], [0, 0, 1]]
+        with self.assertRaises(ValueError):
+            vehicle.Vehicle(profile(nan))
+
+
 class SharedCases(unittest.TestCase):
     """tests/fixtures/vehicle-vectors.json is also read by tests/js/shared.test.mjs, so vehicle.py
     and web/js/vehicle.js map every case the same way."""

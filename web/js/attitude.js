@@ -13,6 +13,13 @@ import { G0, DEG } from './vehicle.js';
 import { saturated } from './track.js';
 
 export const TRUST = Object.freeze({ REF: 0, GYRO: 1, DRIFT: 2, LOST: 3 });
+export const MAX_INTEGRATE_DT = 0.05; // s: samples further apart than this are not integrated across
+
+/** True for a step (s) too long to integrate across. Compared in whole milliseconds, the resolution of the log,
+ * so that an exact 50 ms step counts the same wherever it falls (2.100 - 2.050 is not exactly 0.05). */
+export function tooFarApart(dt) {
+  return Math.round(dt * 1000) > Math.round(MAX_INTEGRATE_DT * 1000);
+}
 export const TRUST_TEXT = [
   'Tilt referenced to gravity',
   'Gyro only',
@@ -151,6 +158,16 @@ export class AttitudeEstimator {
  * accelerometer if it reads about 1 g, and lost if it does not.
  * Returns {q: Float32Array(4n), trust: Uint8Array(n), reason: string[] per trust change}.
  */
+/** True when time tc lies after sample i (the sample at or before tc) in an interval the estimator did not
+ * integrate across: a hole, or two samples too far apart (a late sample). The pose of sample i is then not the
+ * pose at tc from the moment after the sample, even where the plots stay connected. After the last sample,
+ * 20 ms (a step and a margin) still count as its own. */
+export function attitudeGapAt(track, i, tc) {
+  if (!(tc > track.t[i])) return false;
+  if (i === track.n - 1) return tc - track.t[i] > 0.02;
+  return !!track.brk[i + 1] || tooFarApart(track.t[i + 1] - track.t[i]);
+}
+
 export function attitudeTrack(track) {
   const n = track.n;
   const q = new Float32Array(4 * n);
@@ -178,7 +195,7 @@ export function attitudeTrack(track) {
       if (newSeg) est.lose('restart: attitude before it is not carried over');
       else est.alignTo(acc);
       est.update(gyr, acc, 0.001, { allowAccel, atLimit });
-    } else if (dt > 0.05 || track.brk[i]) {
+    } else if (tooFarApart(dt) || track.brk[i]) {
       // Too far apart to integrate. What the board did in between is not known, so the
       // attitude is lost here, and it comes back only if the accelerometer can give the tilt.
       est.lose(track.brk[i] ? 'data missing' : 'samples too far apart to integrate');

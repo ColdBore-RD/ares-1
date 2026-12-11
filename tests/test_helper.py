@@ -782,6 +782,52 @@ class Server(unittest.TestCase):
         self.assertTrue({"status", "samples"} <= seen, seen)
         self.post("/api/disconnect", {})
 
+    def test_head_on_the_event_stream_answers_at_once(self):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        conn.request("HEAD", "/api/events", headers={"Host": "127.0.0.1:%d" % self.port})
+        res = conn.getresponse()
+        self.assertEqual((res.status, res.getheader("Content-Type"), res.read()), (200, "text/event-stream", b""))
+        self.assertIsNone(res.getheader("Content-Length"))   # a GET's stream has no length to describe
+        conn.close()
+        # http.client reads no body after a HEAD even if one is sent: read the raw bytes, to the end
+        before = set(self.app.hub._subs)
+        sock = socket.create_connection(("127.0.0.1", self.port), timeout=5)
+        sock.sendall(b"HEAD /api/events HTTP/1.1\r\nHost: 127.0.0.1:%d\r\n\r\n" % self.port)
+        got = b""
+        while True:
+            chunk = sock.recv(4096)
+            if not chunk:
+                break
+            got += chunk
+        sock.close()
+        self.assertTrue(got.endswith(b"\r\n\r\n"), got)         # the headers, then the connection closes
+        self.assertNotIn(b"event:", got)
+        self.assertEqual(set(self.app.hub._subs), before)          # no stream was started
+
+    def test_a_silent_request_is_dropped_and_the_stream_is_not(self):
+        handler = self.httpd.RequestHandlerClass
+        self.assertEqual(handler.timeout, 10.0)
+        handler.timeout = 0.5
+        try:
+            # a body announced and never sent: the server closes the connection instead of waiting for ever
+            sock = socket.create_connection(("127.0.0.1", self.port), timeout=5)
+            sock.sendall(("POST /api/record HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nX-Ares: 1\r\n"
+                          "Content-Length: 100\r\n\r\n" % self.port).encode())
+            start = time.monotonic()
+            self.assertEqual(sock.recv(1024), b"")
+            self.assertLess(time.monotonic() - start, 4)
+            sock.close()
+            # the event stream outlives the timeout: it still delivers after three times as long
+            conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+            conn.request("GET", "/api/events", headers={"Host": "127.0.0.1:%d" % self.port})
+            res = conn.getresponse()
+            end = time.monotonic() + 1.5
+            while time.monotonic() < end:
+                self.assertTrue(res.fp.readline())
+            conn.close()
+        finally:
+            handler.timeout = 10.0
+
 
     def test_a_page_that_falls_behind_is_closed_and_gets_status_again(self):
         hub = self.app.hub
