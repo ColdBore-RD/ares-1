@@ -12,6 +12,11 @@ Two kinds of rule:
   2. Private terms: exact strings listed in tools/leak-terms.local.txt, one per line.
      That file is not tracked. tools/leak-terms.example.txt shows the layout.
 
+Accepted commit identities: exact "Name <address>" lines in tools/leak-allow-identities.local.txt
+(not tracked) are left out of the identity check, for example the identity GitHub writes on the
+merge commits of its merge button. Only the commit identity check reads this file; a term found
+anywhere else is still a hit.
+
 Limits: names of people and machines, and serial numbers written without separators, are
 found only through the private terms, so only on a machine that has that file. CI runs the
 generic patterns alone. A coordinate with fewer than four decimals is not found.
@@ -31,6 +36,7 @@ import zlib
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 TERMS_FILE = ROOT / "tools" / "leak-terms.local.txt"
+ALLOW_IDENTITIES_FILE = ROOT / "tools" / "leak-allow-identities.local.txt"
 
 # Paths (prefixes, forward slashes) where the generic patterns are not applied, and why.
 GENERIC_EXCLUDED = {
@@ -67,6 +73,11 @@ def load_terms(path=TERMS_FILE):
         if line and not line.startswith("#"):
             out.append(line.lower())
     return out
+
+
+def load_allowed_identities(path=ALLOW_IDENTITIES_FILE):
+    """Accepted commit identities, exact "Name <address>" lines, lower-cased."""
+    return set(load_terms(path))
 
 
 def png_text(data):
@@ -162,7 +173,7 @@ def _git(*args, root=None):
                           text=True, encoding="utf-8").stdout
 
 
-def history_hits(terms, root=None):
+def history_hits(terms, root=None, allowed_identities=None):
     """Hits in everything a push would publish: every version of every file in every commit,
     commit and tag messages, ref names, and (private terms only) author and committer names.
     Returns (hits, number of file versions read)."""
@@ -171,7 +182,9 @@ def history_hits(terms, root=None):
     hits += check_text("ref names", _git("for-each-ref", "--format=%(refname:short)", root=root), terms)
     hits += check_text("tag messages", _git("for-each-ref", "--format=%(contents)", "refs/tags", root=root), terms)
     # The commit identity is an address on purpose, so only the private terms apply to it.
-    who = _git("log", "--all", "--format=%an <%ae>%n%cn <%ce>", root=root)
+    allowed = load_allowed_identities() if allowed_identities is None else set(allowed_identities)
+    who = "\n".join(line for line in _git("log", "--all", "--format=%an <%ae>%n%cn <%ce>", root=root).splitlines()
+                    if line.strip().lower() not in allowed)
     hits += [("commit identity", line, rule, found)
              for line, rule, found in term_hits(who.encode("utf-8"), terms)]
     blobs = {}
