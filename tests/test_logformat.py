@@ -1,3 +1,4 @@
+import json
 import pathlib
 import struct
 import unittest
@@ -27,6 +28,16 @@ class Crc(unittest.TestCase):
     def test_check_values(self):
         self.assertEqual(crc16(b"123456789"), 0x29B1)
         self.assertEqual(crc32(b"123456789"), 0xCBF43926)
+
+    def test_shared_vectors(self):
+        """The same file is read by tests/js/shared.test.mjs, so crc.py and crc.js agree."""
+        path = pathlib.Path(__file__).parent / "fixtures" / "crc-vectors.json"
+        vectors = json.loads(path.read_text("ascii"))["vectors"]
+        self.assertGreaterEqual(len(vectors), 5)
+        for v in vectors:
+            data = bytes.fromhex(v["hex"])
+            self.assertEqual(crc16(data), v["crc16"], v["hex"])
+            self.assertEqual(crc32(data), v["crc32"], v["hex"])
 
     def test_erased_and_zero_records_fail(self):
         # an all-zero record (dead sensor bus, zeroed memory) and erased flash are never valid

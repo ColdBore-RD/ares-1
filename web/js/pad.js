@@ -61,7 +61,8 @@ export class PadState {
     const failed = st > 0 ? checkNames(st) : [];
     const cells = {
       state: { text: p.state, level: 'good', note: t ? `last change ${t.from} → ${t.to}` : '' },
-      log: { text: p.log, level: LOG_WARN.has(p.log) ? 'warn' : 'good', note: `file ${p.file}` },
+      // `ap` (the Wi-Fi access point state) is missing in a line from older firmware
+      log: { text: p.log, level: LOG_WARN.has(p.log) ? 'warn' : 'good', note: `file ${p.file}` + (p.ap ? ` · Wi-Fi ${p.ap}` : '') },
       free: { text: `${p.free_kb} kB`, level: 'good', note: '' },
       arm: { text: p.arm_ok ? 'ok' : 'not ok', level: p.arm_ok ? 'good' : 'warn', note: 'room for a flight' },
       test: {

@@ -17,6 +17,9 @@ test('the panel shows the flight computer status while P lines arrive', () => {
   assert.match(v.cells.state.note, /BOOT → PAD/);
   assert.equal(v.cells.log.text, 'logging');
   assert.equal(v.cells.log.level, 'good');
+  assert.equal(v.cells.log.note, 'file 3');   // a line from older firmware: no access point state
+  s.feed(P({ ap: 'closed' }), 200);
+  assert.equal(s.view(1100, true).cells.log.note, 'file 3 · Wi-Fi closed');
   assert.equal(v.cells.free.text, '5480 kB');
   assert.equal(v.cells.arm.text, 'ok');
   assert.equal(v.cells.test.text, 'pass');

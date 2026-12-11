@@ -171,7 +171,7 @@ class FakeBoard:
                 self._send("W,storage,1 undownloaded launch file(s) kept; download them, or logging stops when flash fills")
             if n == 2:
                 self._send("Q,%d,16,gps" % t_ms)       # 0x10: no GPS fix yet
-            self._send("P,%d,PAD,0,0,0,4012,%d,0,0,1,download,3,5480,1,12,15,0,%d,0,%d,0"
+            self._send("P,%d,PAD,0,0,0,4012,%d,0,0,1,download,3,5480,1,12,15,0,%d,0,%d,0,on"
                        % (t_ms, 100 * n, -1 if n < 2 else 16, n))
             self.pad_sent += 1
 

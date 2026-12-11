@@ -1,0 +1,22 @@
+{
+ "note": "Axis-mapping cases read by tests/test_vehicle.py and tests/js/shared.test.mjs, so ares/vehicle.py and web/js/vehicle.js cannot drift. Expected values are worked by hand: rocket = M * sensor, sensor = transpose(M) * rocket.",
+ "profiles": {
+  "peregrine": {"id": "t-peregrine", "imu": {"sensor_to_rocket": [[-1, 0, 0], [0, 0, 1], [0, 1, 0]], "accel_g_per_lsb": 0.5, "gyro_dps_per_lsb": 0.25}},
+  "yaw90": {"id": "t-yaw90", "imu": {"sensor_to_rocket": [[0, -1, 0], [1, 0, 0], [0, 0, 1]], "accel_g_per_lsb": 1, "gyro_dps_per_lsb": 1}}
+ },
+ "cases": [
+  {"profile": "peregrine", "sensor": [1, 0, 0], "rocket": [-1, 0, 0]},
+  {"profile": "peregrine", "sensor": [0, 1, 0], "rocket": [0, 0, 1]},
+  {"profile": "peregrine", "sensor": [0, 0, 1], "rocket": [0, 1, 0]},
+  {"profile": "peregrine", "sensor": [-32768, 1024, -7], "rocket": [32768, -7, 1024]},
+  {"profile": "peregrine", "sensor": [0.25, -3.5, 12], "rocket": [-0.25, 12, -3.5]},
+  {"profile": "yaw90", "sensor": [1, 0, 0], "rocket": [0, 1, 0]},
+  {"profile": "yaw90", "sensor": [0, 1, 0], "rocket": [-1, 0, 0]},
+  {"profile": "yaw90", "sensor": [2, 3, 4], "rocket": [-3, 2, 4]}
+ ],
+ "scales": {"peregrine": {"accel_g_per_lsb": 0.5, "gyro_dps_per_lsb": 0.25}},
+ "refused": [
+  {"id": "x-mirror", "imu": {"sensor_to_rocket": [[1, 0, 0], [0, 0, 1], [0, 1, 0]], "accel_g_per_lsb": 1, "gyro_dps_per_lsb": 1}},
+  {"id": "x-scaled", "imu": {"sensor_to_rocket": [[2, 0, 0], [0, 1, 0], [0, 0, 1]], "accel_g_per_lsb": 1, "gyro_dps_per_lsb": 1}}
+ ]
+}
