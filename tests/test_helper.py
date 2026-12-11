@@ -593,14 +593,18 @@ class StaleRequests(SessionCase):
         s = self.start(opener, ports=[("COM9", LISTED), ("COM3", OTHER)], allow=allow)
         s.connect("b0")
         self.assertTrue(self.link_is("streaming"))
+        self.assertTrue(wait_for(lambda: s.status()["samples"]))
         s.connect("b1")
-        self.assertEqual(s.status()["link"], "connecting")   # not the old board's "streaming"
+        st = s.status()
+        self.assertEqual((st["link"], st["board"]["id"]), ("connecting", "b1"))   # not the old board's "streaming"
+        self.assertIsNone(st["samples"])              # nor the old board's readings under the new board's name
         with self.assertRaises(boards.Refused):
             s.request_download(0)                     # at once, before the old connection has ended
         self.assertTrue(opening.wait(5))
-        for ask in (s.request_download, s.request_list):
+        for ask in (s.request_download, s.request_list, lambda: s.record(True)):
             with self.assertRaises(boards.Refused):
                 ask()                                 # while the new port opens
+        s.record(False)                               # stopping is never refused
         release.set()
         self.assertTrue(self.link_is("streaming"))
         s.request_list()                              # the new connection has reported: requests are taken

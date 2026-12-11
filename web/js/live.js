@@ -102,7 +102,11 @@ export class LiveView {
       this._note(`Saved ${d.bin} and its .csv: ${d.samples} samples.`, d.bin);
     });
     helper.on('lost', () => this._onStatus({ link: 'lost', message: 'The helper stopped. Start it again: python -m ares' }));
-    helper.on('reconnecting', (d) => this._onStatus({ link: 'reconnecting', message: d.message }));
+    helper.on('reconnecting', (d) => {
+      this._onStatus({ link: 'reconnecting', message: d.message });
+      // a download's last event may be lost with the stream: do not leave its progress bar standing
+      if (!$('live-progress').hidden) this._note('The page lost contact during the download. Look for the file among the saved files in Replay, or download again.');
+    });
 
     $('live-connect').addEventListener('click', () => this._connectClick());
     $('live-record').addEventListener('click', () => this._command('/api/record', { on: !this.status.recording }));

@@ -155,14 +155,14 @@ class Session(threading.Thread):
         """Hold this board open. Only an allowlist id is accepted: never a port name."""
         entry = self.allow.entry(board_id)        # raises Refused for anything not listed
         self.allow.check(entry["serial"])         # raises Refused for a never-open board
-        cleared, switched = (None, False), False
         with self._lock:
             if self._target is not entry:
-                cleared, switched = self._clear_requests(), True
-            self._target = entry
-        self._report_cleared(*cleared)
-        if switched:
-            self._set("connecting", "Connecting to the board.")
+                cleared = self._clear_requests()
+                self._target = entry
+                # Set and published under the lock, so that it cannot overwrite a newer report of the new connection.
+                # The readings of the board before are not this board's: none are shown until it reports.
+                self._report_cleared(*cleared)
+                self.hub.publish("status", self._status_locked("connecting", "Connecting to the board.", **self.NO_READINGS))
         return entry
 
     def disconnect(self):
@@ -214,7 +214,10 @@ class Session(threading.Thread):
             self._ls_request = True
 
     def record(self, on):
+        """Start or stop recording. Starting is refused until the connection is ready, like a download."""
         with self._lock:
+            if on:
+                self._check_ready()
             self._rec_request = bool(on)
 
     def status(self):
@@ -244,23 +247,33 @@ class Session(threading.Thread):
     def _set(self, link, message, entry=None, **extra):
         """Set and publish the status. With `entry` (the board thread's own reports), only while that board is still
         the chosen one: a connection that is ending never reports for the board chosen after it. Its first connected
-        report makes the connection ready for requests."""
+        report makes the connection ready for requests. Published under the lock, so that pages get the statuses in
+        the order they were set (Hub.publish takes only its own lock)."""
         with self._lock:
-            target = self._target
-            if entry is not None and target is not entry:
+            if entry is not None and self._target is not entry:
                 return
             if entry is not None and link in self.CONNECTED:
                 self._ready = entry
-            new = {"link": link, "message": message, "synthetic": self.synthetic,
-                   "board": ({"id": target["id"], "label": target["label"],
-                              "hint": boards.hint(target["serial"])} if target else None),
-                   "sketch": self.info.get("sketch"), "rate_hz": self.rate_hz, "samples": self.samples,
-                   "bad_lines": self.bad_lines, "seq_gaps": self.seq_gaps, "imu": self.imu,
-                   "recording": self._rec["name"] if self._rec else None, **extra}
-            changed = new != self._status
-            self._status = new
-        if changed:
-            self.hub.publish("status", new)
+            old = self._status
+            new = self._status_locked(link, message, **extra)
+            if new != old:
+                self.hub.publish("status", new)
+
+    # the board's readings in a status, all unknown: for a board that has not reported yet
+    NO_READINGS = {"sketch": None, "rate_hz": None, "samples": None, "bad_lines": None, "seq_gaps": None,
+                   "imu": None, "recording": None}
+
+    def _status_locked(self, link, message, **extra):
+        """Make the status the current one and return it (call with the lock held)."""
+        target = self._target
+        new = {"link": link, "message": message, "synthetic": self.synthetic,
+               "board": ({"id": target["id"], "label": target["label"],
+                          "hint": boards.hint(target["serial"])} if target else None),
+               "sketch": self.info.get("sketch"), "rate_hz": self.rate_hz, "samples": self.samples,
+               "bad_lines": self.bad_lines, "seq_gaps": self.seq_gaps, "imu": self.imu,
+               "recording": self._rec["name"] if self._rec else None, **extra}
+        self._status = new
+        return new
 
     def run(self):
         was_open = False
@@ -302,7 +315,7 @@ class Session(threading.Thread):
             try:
                 self._serve(port, entry)
             except OSError:
-                self._set("unplugged", "The board was unplugged.")
+                self._set("unplugged", "The board was unplugged.", entry)
                 self._stop_evt.wait(0.3)
             except Exception as e:      # a bug or a hostile line: say so, and let go of the port
                 self.disconnect()
@@ -319,6 +332,10 @@ class Session(threading.Thread):
                     port.close()
                 except Exception:
                     pass
+                with self._lock:
+                    switched = self._target is not entry
+                if switched:
+                    self._reset_counters()          # another board was chosen: these readings are not its readings
         self._set("idle", "Stopped.")
 
     def _serve(self, port, entry):
