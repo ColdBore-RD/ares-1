@@ -10,6 +10,10 @@ All notable changes to this project are listed here. The format follows [Keep a 
 ### Added
 - Log header part 2 carries the firmware build commit; the CSV has a `# build=` line (`unknown` for a log without it) and the viewer shows it beside the firmware version.
 
+### Fixed
+- A page that fell behind the event stream was dropped without being told and froze with no error. Its stream now ends, so the browser connects again and gets the current status; the page shows "Reconnecting" meanwhile, not "Helper stopped", and a download progress bar left standing is replaced by a note. A page that stops reading altogether no longer holds its stream open: a write blocked for 5 s ends it.
+- A download, list or record request made as a connection ended could be sent to the next board connected. Requests not yet sent are now cleared when the connection ends or another board is chosen, and the page is told. A new download, list or recording is refused until the newly chosen board has reported its status (shown as "Connecting", with none of the previous board's readings).
+
 ## [0.1.0] - not released
 
 The first version: a proof of concept.
