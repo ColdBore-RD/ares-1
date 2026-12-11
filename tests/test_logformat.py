@@ -202,13 +202,59 @@ class FirmwareSample(unittest.TestCase):
         hit = [r for r in self.log["records"] if r["type"] == "data" and r["flags"] & lf.FLAG_BARO_FAULT]
         self.assertEqual([(r["pressure_pa"], r["flags"]) for r in hit], [(0, lf.FLAG_LOW_BATT | lf.FLAG_BARO_FAULT)])
 
-    def test_every_flag_bit_in_the_sample_has_a_name(self):
+    def test_every_flag_bit_in_the_samples_has_a_name(self):
         seen = 0
-        for r in self.log["records"]:
+        mark = lf.decode((pathlib.Path(__file__).parent / "fixtures" / "firmware-landed-mark.bin").read_bytes())
+        for r in self.log["records"] + mark["records"]:
             if r["type"] == "data":
                 seen |= r["flags"]
-        self.assertEqual(seen, sum(lf.FLAG_NAMES))      # the sample sets every defined bit
+        self.assertEqual(seen, sum(lf.FLAG_NAMES))      # the two samples together set every defined bit
         self.assertTrue(all(seen >> b & 1 == 0 or (1 << b) in lf.FLAG_NAMES for b in range(8)))
+
+
+class FirmwareLandedMark(unittest.TestCase):
+    """A log written by the flight firmware's state machine and record packers with no baro reading (synthetic):
+    an at-rest LANDED 55 s after power-on, provisional (flag bit 5) until 180 s after the launch at 2 s. The .csv
+    beside it is what the firmware's own decoder writes; the JavaScript tests read the same two files."""
+
+    def setUp(self):
+        base = pathlib.Path(__file__).parent / "fixtures"
+        self.log = lf.decode((base / "firmware-landed-mark.bin").read_bytes())
+        self.csv = (base / "firmware-landed-mark.csv").read_text(encoding="utf-8")
+        self.data = [r for r in self.log["records"] if r["type"] == "data"]
+
+    def test_csv_equals_the_firmware_decoder(self):
+        text = csvio.to_csv(self.log, vehicle.load(), "landed-mark.bin")
+        self.assertEqual(text.splitlines(), self.csv.splitlines())
+
+    def test_the_mark_is_read_and_named(self):
+        self.assertEqual(lf.FLAG_LANDED_PROVISIONAL, 0x20)
+        self.assertEqual(lf.FLAG_NAMES[lf.FLAG_LANDED_PROVISIONAL], "landed_provisional")
+        marked = [r for r in self.data if r["flags"] & lf.FLAG_LANDED_PROVISIONAL]
+        self.assertTrue(marked)
+        self.assertEqual({r["state"] for r in marked}, {lf.STATE_LANDED})
+        self.assertEqual((marked[0]["t_ms"], marked[-1]["t_ms"]), (55000, 181000))
+
+    def test_landing_is_the_first_landed_record_without_the_mark(self):
+        first = next(r for r in self.data if r["t_ms"] == 182000)
+        self.assertEqual(first["state"], lf.STATE_LANDED)
+        self.assertEqual(lf.landing(self.data), {"t_ms": 182000, "offset": first["offset"], "provisional_t_ms": 55000})
+
+    def test_landing_after_a_baro_reading_came_back(self):
+        # The provisional LANDED goes back to DESCENT (a baro reading), then LANDED by the baro: the landing is
+        # that LANDED, and no at-rest time is given for it.
+        recs = [dict(r) for r in self.data]
+        for r in recs:
+            if 60000 <= r["t_ms"] < 70000:
+                r["state"], r["flags"] = 3, r["flags"] & ~lf.FLAG_LANDED_PROVISIONAL
+            elif r["t_ms"] >= 70000:
+                r["flags"] &= ~lf.FLAG_LANDED_PROVISIONAL
+        self.assertEqual(lf.landing(recs)["t_ms"], 70000)
+        self.assertIsNone(lf.landing(recs)["provisional_t_ms"])
+
+    def test_no_final_landing(self):
+        self.assertIsNone(lf.landing([r for r in self.data if r["t_ms"] < 182000]))
+        self.assertIsNone(lf.landing([]))
 
 
 class BuildCommit(unittest.TestCase):

@@ -51,6 +51,11 @@ Flags:
 | 2 | LOW_BATT | the battery was below its limit |
 | 3 | IMU_FAULT | the IMU values of this record are not usable |
 | 4 | BARO_FAULT | no new pressure reading for this record (`pressure_pa` is 0) |
+| 5 | LANDED_PROVISIONAL | the state is LANDED, but the flight computer inferred it with no pressure reading (the IMU at rest) and the rocket may still be in the air; set only with state 4 |
+
+Bits 6 and 7 are spare and 0. A reader that does not know a bit keeps it in `flags` as it is.
+
+A LANDED with bit 5 is provisional: the flight firmware sets it while such a landing is under 180 s after the launch. Then it becomes final (the bit goes, the state stays LANDED), or a pressure reading comes back and the state goes back to DESCENT. The landing is the first LANDED record without bit 5, so a calm descent that looked like rest is not cut short. When that record ends a run of provisional LANDED records, the landing time is the start of the run. A file can end while the LANDED is still provisional; it then has no landing.
 
 The raw counts are in the **sensor's** axes unless the header says otherwise. The scale factors are in the header; without a header a reader uses the values of the vehicle profile (for the LSM6DSO32 at +/-32 g and 2000 dps: 976 micro-g and 70000 micro-degrees per second for one count). An int16 at +32767 or -32768 means the sensor was at the end of its range. Zeros on all six axes mean the IMU gave no data.
 
@@ -187,6 +192,7 @@ The firmware keeps the last second of 100 Hz records in memory on the pad and wr
 | file cut short | length not a multiple of 32 |
 | sensor at its limit | a raw count of +32767 or -32768 |
 | IMU gave no data | IMU_FAULT flag, or zeros on all six axes |
+| landing inferred, provisional (a note) | LANDED with LANDED_PROVISIONAL: not the landing; the landing is the first LANDED record without the flag |
 
 None of these is repaired or filled in. The ares-1 viewer lists each one and draws each problem on the time axis.
 

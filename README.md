@@ -198,7 +198,7 @@ The viewer tries to be exact about its limits:
 - **Lost attitude.** After a restart, a hole in the data or a gyro at the end of its range, the attitude is not known. The rocket is drawn as a ghost until the board is still again.
 - **Altitude and vertical speed** come from air pressure, relative to the pressure on the pad. Vertical speed is the slope of a short fit, and it is not computed where samples are a second apart.
 - **Time after a restart is approximate.** The flight computer's clock starts again, and the time it was off is not in the log.
-- **Touchdown** is estimated from pressure. "Landing detected" is the later moment when the flight computer itself changed state.
+- **Touchdown** is estimated from pressure. "Landing detected" is the later moment when the flight computer itself changed state. A landing it inferred with no pressure data stays "provisional" (flag bit 5) until it is final, and only a final one ends the flight view.
 - **Raw values are kept.** Every sample keeps its raw counts; the table under the replay plots shows them beside the converted values.
 
 <!-- Screenshots -->

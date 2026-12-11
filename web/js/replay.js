@@ -182,7 +182,8 @@ export class ReplayView {
     this._tiles();
     this._list();
     this._plots();
-    const landed = this.an.events.find((e) => e.key === 'landed') || this.an.touchdown;
+    // the final landing, never a provisional one (flag bit 5): the rest of a descent stays in the flight view
+    const landed = this.an.landed || this.an.touchdown;
     const t0 = track.t[0];
     const t1 = track.t[track.n - 1];
     const pad = Math.max(0.05, (t1 - t0) * 0.01);
@@ -220,9 +221,10 @@ export class ReplayView {
     if (peak) tiles.push(tile('Peak acceleration', peak.g.toFixed(1), 'g', `${an.peakBoost ? 'during boost' : 'whole file'}, at ${this.fmt(peak.t, 1)}`));
     if (an.maxSpeed && an.tLaunch !== null) tiles.push(tile('Max vertical speed', an.maxSpeed.v.toFixed(0), 'm/s', `from pressure, at ${this.fmt(an.maxSpeed.t, 1)}`));
     if (an.descentRate !== null) tiles.push(tile('Descent rate', an.descentRate.toFixed(1), 'm/s', 'lower half of the descent'));
-    const landed = an.events.find((e) => e.key === 'landed');
+    const landed = an.landed;
     if (an.tLaunch !== null) {
       if (an.touchdown) tiles.push(tile('Flight time', (an.touchdown.t - an.tLaunch).toFixed(1), 's', 'launch to touchdown, from pressure'));
+      else if (landed && landed.atRestT !== null) tiles.push(tile('Flight time', (landed.atRestT - an.tLaunch).toFixed(1), 's', 'launch to landing inferred at rest, no pressure data'));
       else if (landed) tiles.push(tile('Flight time', (landed.t - an.tLaunch).toFixed(1), 's', 'launch to landing detected'));
       else tiles.push(tile('Flight time', none, '', 'no landing in this file'));
     }
@@ -254,6 +256,8 @@ export class ReplayView {
       if (e.key === 'launch' && this.an.peakBoost) detail = `peak ${this.an.peakBoost.g.toFixed(1)} g during boost`;
       if (e.key === 'touchdown') detail = 'estimated from pressure';
       if (e.key === 'landed') detail = 'state change logged by the flight computer';
+      if (e.key === 'landed_provisional') detail = 'inferred with no pressure data: the rocket may still have been in the air';
+      if (e.key === 'landed' && this.an.landed && this.an.landed.atRestT !== null) detail = 'the inferred landing became final';
       rows.push({ t: e.t, level: 'off', icon: '◇', title: e.label, detail });
     }
     for (const s of this.issues) {

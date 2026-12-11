@@ -16,8 +16,31 @@ TYPE_NAMES = {REC_DATA: "data", REC_HEADER: "header", REC_GPS: "gps", REC_BOOT: 
 
 STATES = ["PAD", "BOOST", "COAST", "DESCENT", "LANDED"]
 FLAG_RESET, FLAG_GPS_FIX, FLAG_LOW_BATT, FLAG_IMU_FAULT, FLAG_BARO_FAULT = 0x01, 0x02, 0x04, 0x08, 0x10
+# Bit 5: a LANDED that the flight computer inferred with no baro reading and that may still be in the air
+# (provisional). The landing is the first LANDED record without it. Bits 6 and 7 are spare.
+FLAG_LANDED_PROVISIONAL = 0x20
 FLAG_NAMES = {FLAG_RESET: "reset", FLAG_GPS_FIX: "gps_fix", FLAG_LOW_BATT: "low_batt",
-              FLAG_IMU_FAULT: "imu_fault", FLAG_BARO_FAULT: "baro_fault"}
+              FLAG_IMU_FAULT: "imu_fault", FLAG_BARO_FAULT: "baro_fault",
+              FLAG_LANDED_PROVISIONAL: "landed_provisional"}
+STATE_LANDED = 4
+
+
+def landing(records):
+    """The landing in a log's data records: {"t_ms", "offset", "provisional_t_ms"} for the first LANDED record
+    without the provisional flag, else None. provisional_t_ms is the time of the first record of the provisional
+    LANDED run right before it (the at-rest landing that became final), else None."""
+    run = None
+    for r in records:
+        if r.get("type") != "data":
+            continue
+        if r["state"] != STATE_LANDED:
+            run = None
+        elif r["flags"] & FLAG_LANDED_PROVISIONAL:
+            if run is None:
+                run = r["t_ms"]
+        else:
+            return {"t_ms": r["t_ms"], "offset": r["offset"], "provisional_t_ms": run}
+    return None
 
 AXES_SENSOR, AXES_ROCKET = 0, 1
 SOURCE_SYNTHETIC, SOURCE_LIVE = 0x01, 0x02   # header source flags; 0 = a flight computer's log

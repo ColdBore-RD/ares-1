@@ -7,9 +7,12 @@ export const FORMAT_VERSION = 1;
 export const REC_DATA = 0, REC_HEADER = 1, REC_GPS = 2, REC_BOOT = 3, REC_TIME = 4;
 export const STATES = ['PAD', 'BOOST', 'COAST', 'DESCENT', 'LANDED'];
 export const FLAG_RESET = 0x01, FLAG_GPS_FIX = 0x02, FLAG_LOW_BATT = 0x04, FLAG_IMU_FAULT = 0x08, FLAG_BARO_FAULT = 0x10;
+// Bit 5: a LANDED that the flight computer inferred with no baro reading and that may still be in the air
+// (provisional). The landing is the first LANDED record without it. Bits 6 and 7 are spare.
+export const FLAG_LANDED_PROVISIONAL = 0x20;
 export const FLAG_NAMES = Object.freeze({
   [FLAG_RESET]: 'reset', [FLAG_GPS_FIX]: 'gps_fix', [FLAG_LOW_BATT]: 'low_batt', [FLAG_IMU_FAULT]: 'imu_fault',
-  [FLAG_BARO_FAULT]: 'baro_fault',
+  [FLAG_BARO_FAULT]: 'baro_fault', [FLAG_LANDED_PROVISIONAL]: 'landed_provisional',
 });
 export const AXES_SENSOR = 0, AXES_ROCKET = 1;
 export const NOT_IN_FLIGHT = 0xffffffff;
