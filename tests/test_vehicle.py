@@ -65,5 +65,24 @@ class RotationCheck(unittest.TestCase):
             vehicle.Vehicle(profile(nan))
 
 
+class SharedCases(unittest.TestCase):
+    """tests/fixtures/vehicle-vectors.json is also read by tests/js/shared.test.mjs, so vehicle.py
+    and web/js/vehicle.js map every case the same way."""
+
+    def test_shared_vectors(self):
+        f = json.loads((pathlib.Path(__file__).parent / "fixtures" / "vehicle-vectors.json").read_text("ascii"))
+        vehicles = {k: vehicle.Vehicle(p) for k, p in f["profiles"].items()}
+        for c in f["cases"]:
+            v = vehicles[c["profile"]]
+            self.assertEqual(list(v.to_rocket(c["sensor"])), c["rocket"], c)
+            self.assertEqual(list(v.to_sensor(c["rocket"])), c["sensor"], c)
+        for k, s in f["scales"].items():
+            self.assertEqual((vehicles[k].accel_g_per_lsb, vehicles[k].gyro_dps_per_lsb),
+                             (s["accel_g_per_lsb"], s["gyro_dps_per_lsb"]))
+        for bad in f["refused"]:
+            with self.assertRaises(ValueError, msg=bad["id"]):
+                vehicle.Vehicle(bad)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -197,7 +197,7 @@ class Strictness(unittest.TestCase):
 
 class FlightComputerStatusLines(unittest.TestCase):
     """The flight sketch's P, Q, T and W lines (peregrine-1 firmware/flight/flight.ino)."""
-    P = "P,61000,PAD,0,1,9,4012,6100,0,3,1,download,3,5480,1,12,15,0,%s,1,57,0"
+    P = "P,61000,PAD,0,1,9,4012,6100,0,3,1,download,3,5480,1,12,15,0,%s,1,57,0,on"
 
     def test_p_line_fields(self):
         p = pr.parse_pad((self.P % "16").split(","))
@@ -205,11 +205,26 @@ class FlightComputerStatusLines(unittest.TestCase):
                          (61000, "PAD", "download", 3, 5480, 1))
         self.assertEqual((p["self_test"], p["go"], p["lora_sent"], p["gps_fix"], p["sats"]), (16, 1, 57, 1, 9))
         self.assertEqual(pr.parse_pad((self.P % "-1").split(","))["self_test"], -1)   # pending
+        self.assertEqual(p["ap"], "on")
+        self.assertEqual(len(pr.PAD_FIELDS), 22)
+
+    def test_p_line_of_older_firmware_has_no_access_point_state(self):
+        old = (self.P % "16").split(",")[:-1]                  # 21 values
+        p = pr.parse_pad(old)
+        self.assertIsNotNone(p)
+        self.assertNotIn("ap", p)
+        self.assertEqual((p["lora_sent"], p["lora_errors"], p["go"]), (57, 0, 1))
+
+    def test_every_access_point_state_is_a_word_the_parser_takes(self):
+        for word in ("on", "notready", "flight", "closed", "battery", "brownout", "nopass"):
+            line = (self.P % "0").split(",")[:-1] + [word]
+            self.assertEqual(pr.parse_pad(line)["ap"], word)
 
     def test_p_line_refuses_what_it_cannot_read(self):
         good = (self.P % "0").split(",")
         self.assertIsNotNone(pr.parse_pad(good))
-        for bad in (good[:-1], good + ["0"], ["Q"] + good[1:], good[:2] + ["PAD!"] + good[3:],
+        for bad in (good[:-2], good + ["0"], good + ["on"], good[:-1] + ["0"], good[:-1] + ["on!"], good[:-1] + [""],
+                    ["Q"] + good[1:], good[:2] + ["PAD!"] + good[3:],
                     good[:5] + ["-1"] + good[6:], good[:18] + ["-2"] + good[19:], good[:18] + ["256"] + good[19:],
                     good[:13] + ["5e3"] + good[14:]):
             self.assertIsNone(pr.parse_pad(bad), bad)

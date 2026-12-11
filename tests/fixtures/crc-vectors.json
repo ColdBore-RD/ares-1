@@ -1,0 +1,55 @@
+{
+ "note": "CRC-16/CCITT-FALSE (poly 0x1021, init 0xFFFF) and CRC-32 (zip/PNG); read by tests/test_logformat.py and tests/js/shared.test.mjs. Hand-checked: 123456789 is 0x29B1 and 0xCBF43926.",
+ "vectors": [
+  {
+   "hex": "",
+   "crc16": 65535,
+   "crc32": 0
+  },
+  {
+   "hex": "313233343536373839",
+   "crc16": 10673,
+   "crc32": 3421780262
+  },
+  {
+   "hex": "00",
+   "crc16": 57840,
+   "crc32": 3523407757
+  },
+  {
+   "hex": "ff",
+   "crc16": 65280,
+   "crc32": 4278190080
+  },
+  {
+   "hex": "0000000000000000000000000000000000000000000000000000000000000000",
+   "crc16": 61772,
+   "crc32": 420107693
+  },
+  {
+   "hex": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+   "crc16": 30200,
+   "crc32": 4285311755
+  },
+  {
+   "hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",
+   "crc16": 16317,
+   "crc32": 688229491
+  },
+  {
+   "hex": "617265732d31",
+   "crc16": 32682,
+   "crc32": 3670230302
+  },
+  {
+   "hex": "010203",
+   "crc16": 44461,
+   "crc32": 1438416925
+  },
+  {
+   "hex": "0b30557a9fc4e90e33587da2c7ec11365b80a5caef14395e83a8cdf2173c6186abd0f51a3f6489aed3f81d42678cb1d6fb20456a8fb4d9fe23486d92b7dc01264b7095badf04294e7398bde2072c51769bc0e50a2f54799ec3e80d32577ca1c6eb10355a",
+   "crc16": 6160,
+   "crc32": 2098312393
+  }
+ ]
+}

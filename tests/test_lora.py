@@ -1,4 +1,6 @@
 """The radio path: the receiver's line and the packet in it (ares/lora.py)."""
+import json
+import os
 import pathlib
 import struct
 import unittest
@@ -56,6 +58,22 @@ class FirmwareFixture(unittest.TestCase):
         refused = [row.split("|")[0] for row in self.canon(None)]
         self.assertEqual(refused[:4], ["testkey", "testkey", "tag", "testkey"])   # the forged frame stays a tag reject
         self.assertNotIn("ok", refused)                       # nothing from a test-key receiver counts
+
+    def test_the_page_events_file_is_current(self):
+        """tests/fixtures/rx-events.json is what Tracker.event makes of rx-lines.txt; the page's
+        tests (tests/js/radio.test.mjs) replay that file through radio.js, so the two cannot drift.
+        Run with ARES_WRITE_FIXTURES=1 to rewrite it after a deliberate change."""
+        tracker = lora.Tracker(TEST_KEY)
+        events = []
+        for text in (FIXTURES / "rx-lines.txt").read_text("ascii").splitlines():
+            rx = lora.parse_line(text)
+            events.append(tracker.event(rx, *tracker.feed(rx)))
+        want = json.dumps(events, indent=1) + "\n"
+        path = FIXTURES / "rx-events.json"
+        if os.environ.get("ARES_WRITE_FIXTURES") == "1":
+            path.write_text(want, "ascii", newline="\n")
+        self.assertTrue(path.exists(), "rx-events.json is missing: run with ARES_WRITE_FIXTURES=1")
+        self.assertEqual(path.read_text("ascii"), want, "rx-events.json is stale: run with ARES_WRITE_FIXTURES=1")
 
 
 class Rules(unittest.TestCase):

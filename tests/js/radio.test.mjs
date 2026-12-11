@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 
 import { RadioState, positionCell } from '../../web/js/radio.js';
 
@@ -70,4 +71,35 @@ test('a frame made with the public test key is named as such, never shown as aut
   assert.match(v.cells.reject.note, /public test key: not for the field · 1 s ago · all: testkey 1/);
   assert.equal(v.cells.state.text, '–');
   assert.equal(v.cells.position.text, 'none');
+});
+
+// tests/fixtures/rx-events.json is what ares/lora.py (Tracker.event) makes of the receiver lines in
+// tests/fixtures/rx-lines.txt; tests/test_lora.py fails when it is stale. Here the page reads the same events.
+test('the events the helper makes from the fixture lines are what the panel shows', () => {
+  const events = JSON.parse(readFileSync(new URL('../fixtures/rx-events.json', import.meta.url), 'utf8'));
+  assert.equal(events.length, 10);
+  const r = new RadioState();
+  const wantEvents = [];
+  let last = null;
+  let reject = null;
+  for (const e of events) {
+    r.feed(e, e.rx_ms);
+    const v = r.view(e.rx_ms);
+    if (e.verdict === 'ok') {
+      last = e;
+      if (e.restart) wantEvents.push(`flight computer restarted (boot ${e.packet.boot})`);
+      else if (e.gap > 0) wantEvents.push(`gap: ${e.gap} packet(s) lost before seq ${e.packet.seq}`);
+    } else {
+      reject = e.verdict;
+    }
+    assert.equal(v.cells.reject.text, reject ?? 'none');
+    assert.equal(v.cells.packets.text, `seq ${last.packet.seq}`);
+    assert.equal(v.cells.state.text, last.packet.state_name);
+    assert.deepEqual(v.events.map((x) => x.text), wantEvents);
+    // the position cell is made from the position of the newest line that counted, aged by the time since
+    assert.deepEqual(v.cells.position, positionCell(last.position, Math.floor((e.rx_ms - last.rx_ms) / 1000)));
+  }
+  assert.equal(r.heard, events.length);
+  assert.ok(events.some((e) => e.restart) && events.some((e) => e.gap > 0), 'the fixture covers a restart and a gap');
+  assert.ok(new Set(events.map((e) => e.verdict)).size >= 4, 'the fixture covers several verdicts');
 });
