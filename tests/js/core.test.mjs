@@ -424,6 +424,26 @@ test('provisional LANDED: the flight view ends at the final landing, else at the
   assert.equal(an.landed.atRestT, null);
 });
 
+test('provisional LANDED: a revoked one keeps the touchdown as the end; one still open at the end does not', () => {
+  // the demo flight with no final LANDED, and a provisional LANDED in its descent that went back to DESCENT
+  const log = decodeLog(demo);
+  const data = log.records.filter((r) => r.type === 'data');
+  for (const r of data) if (r.state === 4) r.state = 3;
+  const descent = data.filter((r) => r.state === 3);
+  for (const r of descent.slice(5, 8)) { r.state = 4; r.flags |= FLAG_LANDED_PROVISIONAL; }
+  let an = analyze(buildTrack(log, vehicle));
+  assert.equal(an.landed, null);
+  assert.ok(an.touchdown);
+  assert.equal(an.events.filter((e) => e.key === 'landed_provisional').length, 1);
+  assert.equal(an.flightEndT, an.touchdown.t);
+  // the file ends in a provisional LANDED: the flight view runs to the end of the file
+  const last = data.at(-1);
+  last.state = 4; last.flags |= FLAG_LANDED_PROVISIONAL;
+  an = analyze(buildTrack(log, vehicle));
+  assert.ok(an.touchdown);
+  assert.equal(an.flightEndT, null);
+});
+
 test('provisional LANDED: no landing time is carried across missing records', () => {
   const log = decodeLog(mark);
   log.records = log.records.filter((r) => r.type !== 'data' || r.t_ms < 59000 || r.t_ms > 61000);

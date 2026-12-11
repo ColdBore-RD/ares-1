@@ -235,39 +235,13 @@ class FirmwareLandedMark(unittest.TestCase):
         self.assertEqual({r["state"] for r in marked}, {lf.STATE_LANDED})
         self.assertEqual((marked[0]["t_ms"], marked[-1]["t_ms"]), (55000, 181000))
 
-    def test_landing_is_the_first_landed_record_without_the_mark(self):
-        first = next(r for r in self.data if r["t_ms"] == 182000)
-        self.assertEqual(first["state"], lf.STATE_LANDED)
-        self.assertEqual(lf.landing(self.data), {"t_ms": 182000, "offset": first["offset"], "provisional_t_ms": 55000})
-
-    def test_landing_after_a_baro_reading_came_back(self):
-        # The provisional LANDED goes back to DESCENT (a baro reading), then LANDED by the baro: the landing is
-        # that LANDED, and no at-rest time is given for it.
-        recs = [dict(r) for r in self.data]
-        for r in recs:
-            if 60000 <= r["t_ms"] < 70000:
-                r["state"], r["flags"] = 3, r["flags"] & ~lf.FLAG_LANDED_PROVISIONAL
-            elif r["t_ms"] >= 70000:
-                r["flags"] &= ~lf.FLAG_LANDED_PROVISIONAL
-        self.assertEqual(lf.landing(recs)["t_ms"], 70000)
-        self.assertIsNone(lf.landing(recs)["provisional_t_ms"])
-
-    def test_no_landing_time_across_missing_records_or_a_restart(self):
-        gap = [r for r in self.data if not 59000 <= r["t_ms"] <= 61000]
-        self.assertEqual(lf.landing(gap)["provisional_t_ms"], 62000)
-        restart = [dict(r) for r in self.data]
-        for r in restart:
-            if r["t_ms"] == 100000:
-                r["flags"] |= lf.FLAG_RESET
-        self.assertEqual(lf.landing(restart)["provisional_t_ms"], 100000)
-        boot_at = next(i for i, r in enumerate(self.data) if r["t_ms"] == 100000)
-        booted = self.data[:boot_at] + [{"type": "boot"}] + self.data[boot_at:]
-        self.assertEqual(lf.landing(booted)["provisional_t_ms"], 100000)
-        self.assertEqual(lf.landing(self.data[:5] + [{"type": "boot"}] + self.data[5:])["provisional_t_ms"], 55000)
-
-    def test_no_final_landing(self):
-        self.assertIsNone(lf.landing([r for r in self.data if r["t_ms"] < 182000]))
-        self.assertIsNone(lf.landing([]))
+    def test_the_first_landed_record_without_the_mark_is_at_182_s(self):
+        # the landing a reader takes (the viewer's analysis.js; tests/js/core.test.mjs reads the same file)
+        landed = [r for r in self.data if r["state"] == lf.STATE_LANDED]
+        self.assertEqual(landed[0]["t_ms"], 55000)
+        self.assertTrue(landed[0]["flags"] & lf.FLAG_LANDED_PROVISIONAL)
+        final = next(r for r in landed if not r["flags"] & lf.FLAG_LANDED_PROVISIONAL)
+        self.assertEqual(final["t_ms"], 182000)
 
 
 class BuildCommit(unittest.TestCase):
