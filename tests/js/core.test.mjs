@@ -414,6 +414,22 @@ test('provisional LANDED: a file that ends while it is provisional has no landin
   assert.equal(an.landed, null);
   assert.ok(!an.events.some((e) => e.key === 'landed'));
   assert.equal(an.events.filter((e) => e.key === 'landed_provisional').length, 1);
+  assert.equal(an.flightEndT, null); // the flight view runs to the end of the file, touchdown estimate or not
+});
+
+test('provisional LANDED: the flight view ends at the final landing, else at the touchdown', () => {
+  assert.equal(analyze(buildTrack(decodeLog(mark), vehicle)).flightEndT, 182);
+  const an = analyze(buildTrack(decodeLog(demo), vehicle));
+  assert.equal(an.flightEndT, an.landed.t);
+  assert.equal(an.landed.atRestT, null);
+});
+
+test('provisional LANDED: no landing time is carried across missing records', () => {
+  const log = decodeLog(mark);
+  log.records = log.records.filter((r) => r.type !== 'data' || r.t_ms < 59000 || r.t_ms > 61000);
+  const an = analyze(buildTrack(log, vehicle));
+  assert.deepEqual([an.landed.t, an.landed.atRestT], [182, 62]);
+  assert.deepEqual(an.events.filter((e) => e.key === 'landed_provisional').map((e) => e.t), [55, 62]);
 });
 
 /** A header part 2 record (the firmware build commit) with a valid CRC. */

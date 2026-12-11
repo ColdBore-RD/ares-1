@@ -56,7 +56,7 @@ export function analyze(track) {
   const out = {
     alt: new Float32Array(n).fill(NaN), altSmooth: null, vspeed: null, accMag: new Float32Array(n),
     events: [], bands: [], tLaunch: null, apogee: null, peakBoost: null, peakAny: null, maxSpeed: null,
-    padPressure: NaN, descentRate: null, touchdown: null, landed: null, duration: n ? track.t[n - 1] - track.t[0] : 0, hasBaro: false,
+    padPressure: NaN, descentRate: null, touchdown: null, landed: null, flightEndT: null, duration: n ? track.t[n - 1] - track.t[0] : 0, hasBaro: false,
   };
   if (!n) return out;
 
@@ -97,11 +97,13 @@ export function analyze(track) {
   const iCoast = firstOf(2);
   // The landing is the first LANDED record without the provisional flag (bit 5). A provisional LANDED was inferred
   // with no baro reading and the rocket may still have been in the air: each run of them is an event of its own,
-  // and the run right before the landing (an at-rest landing that became final) gives its time.
+  // and the run right before the landing (an at-rest landing that became final) gives its time. A break (a restart,
+  // missing records) ends a run: what happened in it is not known, so no landing time is carried across it.
   let iLanded = -1;
   let iRun = -1;
   const provisional = [];
   for (let i = 0; i < n && iLanded < 0; i++) {
+    if (track.brk[i]) iRun = -1;
     if (track.state[i] !== 4) iRun = -1;
     else if (track.flags[i] & FLAG_LANDED_PROVISIONAL) {
       if (iRun < 0) provisional.push(iRun = i);
@@ -136,6 +138,10 @@ export function analyze(track) {
       }
     }
   }
+  // Where the flight ends for the Replay view: the final landing, else the touchdown from pressure; null (the end of
+  // the file) when the file ends while a landing is provisional, so the rest of the descent stays in view.
+  if (out.landed) out.flightEndT = out.landed.t;
+  else if (!provisional.length && out.touchdown) out.flightEndT = out.touchdown.t;
   for (const i of provisional) out.events.push({ key: 'landed_provisional', t: track.t[i], label: 'Landing inferred (provisional)' });
   if (iLanded >= 0) out.events.push({ key: 'landed', t: track.t[iLanded], label: 'Landing detected' });
   for (const issue of track.issues) {

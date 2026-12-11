@@ -28,11 +28,19 @@ STATE_LANDED = 4
 def landing(records):
     """The landing in a log's data records: {"t_ms", "offset", "provisional_t_ms"} for the first LANDED record
     without the provisional flag, else None. provisional_t_ms is the time of the first record of the provisional
-    LANDED run right before it (the at-rest landing that became final), else None."""
-    run = None
+    LANDED run right before it (the at-rest landing that became final), else None. A restart (a boot record, the
+    RESET flag, t_ms going backward) or missing records (seq not following) end the run: what happened in the gap
+    is not known."""
+    run, last = None, None
     for r in records:
+        if r.get("type") == "boot":
+            run = None
         if r.get("type") != "data":
             continue
+        if last is not None and (r["flags"] & FLAG_RESET or r["t_ms"] < last["t_ms"]
+                                 or r["seq"] != (last["seq"] + 1) & 0xFFFF):
+            run = None
+        last = r
         if r["state"] != STATE_LANDED:
             run = None
         elif r["flags"] & FLAG_LANDED_PROVISIONAL:

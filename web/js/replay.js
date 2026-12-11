@@ -182,14 +182,13 @@ export class ReplayView {
     this._tiles();
     this._list();
     this._plots();
-    // the final landing, never a provisional one (flag bit 5): the rest of a descent stays in the flight view
-    const landed = this.an.landed || this.an.touchdown;
+    const endT = this.an.flightEndT; // the final landing, never a provisional one (flag bit 5)
     const t0 = track.t[0];
     const t1 = track.t[track.n - 1];
     const pad = Math.max(0.05, (t1 - t0) * 0.01);
     this.ranges = { all: [t0 - pad, t1 + pad] };
     if (this.an.tLaunch !== null) {
-      this.ranges.flight = [Math.max(t0 - pad, this.an.tLaunch - 2), Math.min(t1 + pad, (landed ? landed.t : t1) + 3)];
+      this.ranges.flight = [Math.max(t0 - pad, this.an.tLaunch - 2), Math.min(t1 + pad, (endT !== null ? endT : t1) + 3)];
       if (this.an.apogee) this.ranges.ascent = [Math.max(t0 - pad, this.an.tLaunch - 1), Math.min(t1 + pad, this.an.apogee.t + 3)];
     }
     $('rp-zoom-flight').disabled = !this.ranges.flight;

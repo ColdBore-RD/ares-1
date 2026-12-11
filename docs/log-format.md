@@ -55,7 +55,7 @@ Flags:
 
 Bits 6 and 7 are spare and 0. A reader that does not know a bit keeps it in `flags` as it is.
 
-A LANDED with bit 5 is provisional: the flight firmware sets it while such a landing is under 180 s after the launch. Then it becomes final (the bit goes, the state stays LANDED), or a pressure reading comes back and the state goes back to DESCENT. The landing is the first LANDED record without bit 5, so a calm descent that looked like rest is not cut short. When that record ends a run of provisional LANDED records, the landing time is the start of the run. A file can end while the LANDED is still provisional; it then has no landing.
+A LANDED with bit 5 is provisional: the flight firmware sets it while such a landing is under 180 s after the launch. Then it becomes final (the bit goes, the state stays LANDED), or a pressure reading comes back and the state goes back to DESCENT. The landing is the first LANDED record without bit 5, so a calm descent that looked like rest is not cut short. When that record ends a run of provisional LANDED records, the landing time is the start of the run; a restart or missing records end a run, since what happened in the gap is not known. A file can end while the LANDED is still provisional; it then has no landing, and the viewer's flight view runs to the end of the file.
 
 The raw counts are in the **sensor's** axes unless the header says otherwise. The scale factors are in the header; without a header a reader uses the values of the vehicle profile (for the LSM6DSO32 at +/-32 g and 2000 dps: 976 micro-g and 70000 micro-degrees per second for one count). An int16 at +32767 or -32768 means the sensor was at the end of its range. Zeros on all six axes mean the IMU gave no data.
 

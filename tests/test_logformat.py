@@ -252,6 +252,19 @@ class FirmwareLandedMark(unittest.TestCase):
         self.assertEqual(lf.landing(recs)["t_ms"], 70000)
         self.assertIsNone(lf.landing(recs)["provisional_t_ms"])
 
+    def test_no_landing_time_across_missing_records_or_a_restart(self):
+        gap = [r for r in self.data if not 59000 <= r["t_ms"] <= 61000]
+        self.assertEqual(lf.landing(gap)["provisional_t_ms"], 62000)
+        restart = [dict(r) for r in self.data]
+        for r in restart:
+            if r["t_ms"] == 100000:
+                r["flags"] |= lf.FLAG_RESET
+        self.assertEqual(lf.landing(restart)["provisional_t_ms"], 100000)
+        boot_at = next(i for i, r in enumerate(self.data) if r["t_ms"] == 100000)
+        booted = self.data[:boot_at] + [{"type": "boot"}] + self.data[boot_at:]
+        self.assertEqual(lf.landing(booted)["provisional_t_ms"], 100000)
+        self.assertEqual(lf.landing(self.data[:5] + [{"type": "boot"}] + self.data[5:])["provisional_t_ms"], 55000)
+
     def test_no_final_landing(self):
         self.assertIsNone(lf.landing([r for r in self.data if r["t_ms"] < 182000]))
         self.assertIsNone(lf.landing([]))
