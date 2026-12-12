@@ -459,6 +459,19 @@ test('provisional LANDED: revoked after the touchdown estimate, file ends in DES
   assert.equal(an.flightEndT, null);
 });
 
+test('provisional LANDED: a restart after the provisional landing is not a revocation: the touchdown still ends the flight view', () => {
+  const log = decodeLog(demo);
+  const data = log.records.filter((r) => r.type === 'data');
+  for (const r of data) if (r.state === 4) r.state = 3;
+  const td = analyze(buildTrack(log, vehicle)).touchdown;
+  const after = data.filter((r) => r.state === 3 && r.t_ms / 1000 > td.t + 1);
+  for (const r of after.slice(1, 4)) { r.state = 4; r.flags |= FLAG_LANDED_PROVISIONAL; }
+  for (const r of after.slice(4)) r.state = 0; // rebooted into PAD
+  const an = analyze(buildTrack(log, vehicle));
+  assert.equal(an.landed, null);
+  assert.equal(an.flightEndT, an.touchdown.t);
+});
+
 test('replay list: provisional landing rows are notes, and many of them do not push an event out', () => {
   const an = analyze(buildTrack(decodeLog(mark), vehicle));
   const rows = eventRows(an);

@@ -102,7 +102,9 @@ export function analyze(track) {
   let iLanded = -1;
   let iRun = -1;
   const provisional = [];
+  const revoked = []; // runs that went straight back to DESCENT, with no restart or hole in between
   for (let i = 0; i < n && iLanded < 0; i++) {
+    if (iRun >= 0 && !track.brk[i] && track.state[i] === 3) revoked.push(iRun);
     if (track.brk[i]) iRun = -1;
     if (track.state[i] !== 4) iRun = -1;
     else if (track.flags[i] & FLAG_LANDED_PROVISIONAL) {
@@ -140,10 +142,10 @@ export function analyze(track) {
   }
   // Where the flight ends for the Replay view: the final landing, else the touchdown from pressure; null (the end of
   // the file) when the file ends while a landing is provisional, or when a provisional landing at or after the
-  // touchdown estimate was revoked (the flight went on, so the estimate was early), so the rest of the descent stays in view.
+  // touchdown estimate went back to DESCENT (the flight went on, so the estimate was early), so the rest of the descent stays in view.
   const endsProvisional = track.state[n - 1] === 4 && (track.flags[n - 1] & FLAG_LANDED_PROVISIONAL) !== 0;
   if (out.landed) out.flightEndT = out.landed.t;
-  else if (!endsProvisional && out.touchdown && !provisional.some((i) => track.t[i] >= out.touchdown.t)) out.flightEndT = out.touchdown.t;
+  else if (!endsProvisional && out.touchdown && !revoked.some((i) => track.t[i] >= out.touchdown.t)) out.flightEndT = out.touchdown.t;
   for (const i of provisional) out.events.push({ key: 'landed_provisional', t: track.t[i], label: 'Landing inferred (provisional)' });
   if (iLanded >= 0) out.events.push({ key: 'landed', t: track.t[iLanded], label: 'Landing detected' });
   for (const issue of track.issues) {
