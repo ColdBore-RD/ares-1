@@ -5,6 +5,7 @@ All notable changes to this project are listed here. The format follows [Keep a 
 ## [Unreleased]
 
 ### Fixed
+- Replay: when a provisional landing after the pressure touchdown estimate is revoked and the file ends in DESCENT, the flight view runs to the end of the file instead of stopping at the early estimate. Provisional landing rows are notes in the event list, so many of them cannot crowd out other events.
 - The flight computer's status line (`P`) is read with its 22nd value, the Wi-Fi access point state. The helper took only 21 values, so every status line of current firmware was dropped as a bad line and the Live view's flight computer panel stayed empty. A 21-value line of older firmware is still read.
 
 ### Added

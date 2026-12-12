@@ -43,6 +43,24 @@ export function mergeIssues(issues) {
   return out.concat(notes).sort((a, b) => a.t - b.t);
 }
 
+/** The list rows of the flight events, as pickRows takes them. A provisional landing is an inferred guess, so its row
+ * is a note: on a long log with many of them it fills what is left of the list instead of crowding out the rest. */
+export function eventRows(an) {
+  const rows = [];
+  for (const e of an.events) {
+    if (e.key === 'restart') continue; // listed as a data issue
+    let detail = '';
+    if (e.key === 'apogee') detail = `${an.apogee.alt.toFixed(0)} m above the pad`;
+    if (e.key === 'launch' && an.peakBoost) detail = `peak ${an.peakBoost.g.toFixed(1)} g during boost`;
+    if (e.key === 'touchdown') detail = 'estimated from pressure';
+    if (e.key === 'landed') detail = 'state change logged by the flight computer';
+    if (e.key === 'landed_provisional') detail = 'inferred with no pressure data: the rocket may still have been in the air';
+    if (e.key === 'landed' && an.landed && an.landed.atRestT !== null) detail = 'the inferred landing became final';
+    rows.push({ t: e.t, level: 'off', icon: '\u25c7', title: e.label, detail, note: e.key === 'landed_provisional' });
+  }
+  return rows;
+}
+
 /** The rows the list shows, at most `limit`, in time order. Flight events and warnings come first; notes
  * (late samples) fill what is left, so that many notes cannot push a warning out of the list. */
 export function pickRows(rows, limit = 200) {
@@ -247,18 +265,7 @@ export class ReplayView {
   }
 
   _list() {
-    const rows = [];
-    for (const e of this.an.events) {
-      if (e.key === 'restart') continue; // listed as a data issue below
-      let detail = '';
-      if (e.key === 'apogee') detail = `${this.an.apogee.alt.toFixed(0)} m above the pad`;
-      if (e.key === 'launch' && this.an.peakBoost) detail = `peak ${this.an.peakBoost.g.toFixed(1)} g during boost`;
-      if (e.key === 'touchdown') detail = 'estimated from pressure';
-      if (e.key === 'landed') detail = 'state change logged by the flight computer';
-      if (e.key === 'landed_provisional') detail = 'inferred with no pressure data: the rocket may still have been in the air';
-      if (e.key === 'landed' && this.an.landed && this.an.landed.atRestT !== null) detail = 'the inferred landing became final';
-      rows.push({ t: e.t, level: 'off', icon: '◇', title: e.label, detail });
-    }
+    const rows = eventRows(this.an);
     for (const s of this.issues) {
       const span = s.t2 - s.t > 0.02 ? `${(s.t2 - s.t).toFixed(2)} s without data. ` : '';
       const many = s.count > 1 ? `${s.count} in a row. ` : '';
@@ -283,7 +290,7 @@ export class ReplayView {
       host.append(li);
     }
     if (shown.hidden) {
-      const what = shown.hidden === shown.hiddenNotes ? ' late-sample notes' : '';
+      const what = shown.hidden === shown.hiddenNotes ? ' notes' : '';
       host.append(el('li', 'hint', `and ${shown.hidden} more${what}`));
     }
   }
