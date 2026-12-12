@@ -10,7 +10,7 @@ import { Vehicle, G0, DEG } from '../../web/js/vehicle.js';
 import { buildTrack, indexAt } from '../../web/js/track.js';
 import { analyze } from '../../web/js/analysis.js';
 import { attitudeGapAt, tooFarApart, MAX_INTEGRATE_DT } from '../../web/js/attitude.js';
-import { mergeIssues, pickRows } from '../../web/js/replay.js';
+import { mergeIssues, pickRows, eventRows } from '../../web/js/replay.js';
 
 const file = (rel) => fileURLToPath(new URL('../../' + rel, import.meta.url));
 const bytes = (rel) => new Uint8Array(readFileSync(file(rel)));
@@ -442,6 +442,45 @@ test('provisional LANDED: a revoked one keeps the touchdown as the end; one stil
   an = analyze(buildTrack(log, vehicle));
   assert.ok(an.touchdown);
   assert.equal(an.flightEndT, null);
+});
+
+test('provisional LANDED: revoked after the touchdown estimate, file ends in DESCENT: the flight view is not cut at the touchdown', () => {
+  const log = decodeLog(demo);
+  const data = log.records.filter((r) => r.type === 'data');
+  for (const r of data) if (r.state === 4) r.state = 3;
+  const td = analyze(buildTrack(log, vehicle)).touchdown;
+  assert.ok(td);
+  const after = data.filter((r) => r.state === 3 && r.t_ms / 1000 > td.t + 1);
+  assert.ok(after.length > 6);
+  for (const r of after.slice(1, 4)) { r.state = 4; r.flags |= FLAG_LANDED_PROVISIONAL; }
+  const an = analyze(buildTrack(log, vehicle));
+  assert.equal(an.landed, null);
+  assert.equal(an.events.filter((e) => e.key === 'landed_provisional').length, 1);
+  assert.equal(an.flightEndT, null);
+});
+
+test('provisional LANDED: a restart after the provisional landing is not a revocation: the touchdown still ends the flight view', () => {
+  const log = decodeLog(demo);
+  const data = log.records.filter((r) => r.type === 'data');
+  for (const r of data) if (r.state === 4) r.state = 3;
+  const td = analyze(buildTrack(log, vehicle)).touchdown;
+  const after = data.filter((r) => r.state === 3 && r.t_ms / 1000 > td.t + 1);
+  for (const r of after.slice(1, 4)) { r.state = 4; r.flags |= FLAG_LANDED_PROVISIONAL; }
+  for (const r of after.slice(4)) r.state = 0; // rebooted into PAD
+  const an = analyze(buildTrack(log, vehicle));
+  assert.equal(an.landed, null);
+  assert.equal(an.flightEndT, an.touchdown.t);
+});
+
+test('replay list: provisional landing rows are notes, and many of them do not push an event out', () => {
+  const an = analyze(buildTrack(decodeLog(mark), vehicle));
+  const rows = eventRows(an);
+  assert.deepEqual(rows.filter((r) => r.note).map((r) => r.title), ['Landing inferred (provisional)']);
+  assert.ok(rows.filter((r) => !r.note).every((r) => r.title !== 'Landing inferred (provisional)'));
+  const many = rows.concat(Array.from({ length: 300 }, (_, i) => ({ ...rows.find((r) => r.note), t: 100 + i })));
+  const shown = pickRows(many, 200);
+  assert.equal(shown.rows.length, 200);
+  for (const r of rows.filter((x) => !x.note)) assert.ok(shown.rows.includes(r));
 });
 
 test('provisional LANDED: no landing time is carried across missing records', () => {
