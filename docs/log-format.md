@@ -48,7 +48,7 @@ Flags:
 |---|---|---|
 | 0 | RESET | the first data record after a restart |
 | 1 | GPS_FIX | the GPS had a fix when the record was written |
-| 2 | LOW_BATT | the battery was below its limit |
+| 2 | LOW_BATT | the battery was below its limit, or was not measured (`vbat_mv` is 0) |
 | 3 | IMU_FAULT | the IMU values of this record are not usable |
 | 4 | BARO_FAULT | no new pressure reading for this record (`pressure_pa` is 0) |
 | 5 | LANDED_PROVISIONAL | the state is LANDED, but the flight computer inferred it with no pressure reading (the IMU at rest) and the rocket may still be in the air; set only with state 4 |
