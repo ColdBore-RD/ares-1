@@ -472,6 +472,43 @@ test('provisional LANDED: a restart after the provisional landing is not a revoc
   assert.equal(an.flightEndT, an.touchdown.t);
 });
 
+test('provisional LANDED: a run that starts before the touchdown estimate and is revoked after it: the flight view is not cut at the touchdown', () => {
+  const log = decodeLog(demo);
+  const data = log.records.filter((r) => r.type === 'data');
+  for (const r of data) if (r.state === 4) r.state = 3;
+  const tr0 = buildTrack(log, vehicle);
+  const td = analyze(tr0).touchdown;
+  assert.equal(tr0.n, data.length); // one track sample per data record
+  for (const r of data.slice(td.index - 2, td.index + 2)) { r.state = 4; r.flags |= FLAG_LANDED_PROVISIONAL; }
+  assert.equal(data[td.index + 2].state, 3); // back to DESCENT after the estimate
+  const tr = buildTrack(log, vehicle);
+  const an = analyze(tr);
+  assert.equal(an.touchdown.t, td.t);
+  assert.ok(an.events.find((e) => e.key === 'landed_provisional').t < td.t);
+  assert.equal(an.landed, null);
+  assert.equal(an.flightEndT, null);
+});
+
+test('provisional LANDED: revoked after the touchdown estimate, then a restart into PAD: the flight view ends before the restart', () => {
+  const log = decodeLog(demo);
+  const data = log.records.filter((r) => r.type === 'data');
+  for (const r of data) if (r.state === 4) r.state = 3;
+  const td = analyze(buildTrack(log, vehicle)).touchdown;
+  for (const r of data.slice(td.index + 100, td.index + 103)) { r.state = 4; r.flags |= FLAG_LANDED_PROVISIONAL; }
+  const reboot = data.slice(td.index + 2000); // the clock starts again and the board boots into PAD
+  const shift = reboot[0].t_ms - 100;
+  for (const r of reboot) { r.t_ms -= shift; r.state = 0; }
+  const tr = buildTrack(log, vehicle);
+  const an = analyze(tr);
+  assert.equal(tr.segments.length, 3);
+  const iBoot = tr.segments[2].start;
+  assert.equal(tr.state[iBoot], 0);
+  assert.equal(an.landed, null);
+  assert.equal(an.touchdown.t, td.t);
+  assert.equal(an.flightEndT, tr.t[iBoot - 1]);
+  assert.ok(an.flightEndT > td.t && an.flightEndT < tr.t[tr.n - 1]);
+});
+
 test('replay list: provisional landing rows are notes, and many of them do not push an event out', () => {
   const an = analyze(buildTrack(decodeLog(mark), vehicle));
   const rows = eventRows(an);
