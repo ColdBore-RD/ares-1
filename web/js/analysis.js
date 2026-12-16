@@ -102,9 +102,9 @@ export function analyze(track) {
   let iLanded = -1;
   let iRun = -1;
   const provisional = [];
-  const revoked = []; // runs that went straight back to DESCENT, with no restart or hole in between
+  const revoked = []; // where a run went straight back to DESCENT, with no restart or hole in between: the first DESCENT index
   for (let i = 0; i < n && iLanded < 0; i++) {
-    if (iRun >= 0 && !track.brk[i] && track.state[i] === 3) revoked.push(iRun);
+    if (iRun >= 0 && !track.brk[i] && track.state[i] === 3) revoked.push(i);
     if (track.brk[i]) iRun = -1;
     if (track.state[i] !== 4) iRun = -1;
     else if (track.flags[i] & FLAG_LANDED_PROVISIONAL) {
@@ -141,11 +141,23 @@ export function analyze(track) {
     }
   }
   // Where the flight ends for the Replay view: the final landing, else the touchdown from pressure; null (the end of
-  // the file) when the file ends while a landing is provisional, or when a provisional landing at or after the
-  // touchdown estimate went back to DESCENT (the flight went on, so the estimate was early), so the rest of the descent stays in view.
+  // the file) when the file ends while a landing is provisional. When a provisional landing went back to DESCENT at or
+  // after the touchdown estimate (the flight went on, so the estimate was early; the run may have started before it),
+  // the rest of the descent stays in view: to the end of the file, or to the last record before a restart into PAD.
   const endsProvisional = track.state[n - 1] === 4 && (track.flags[n - 1] & FLAG_LANDED_PROVISIONAL) !== 0;
   if (out.landed) out.flightEndT = out.landed.t;
-  else if (!endsProvisional && out.touchdown && !revoked.some((i) => track.t[i] >= out.touchdown.t)) out.flightEndT = out.touchdown.t;
+  else if (!endsProvisional && out.touchdown) {
+    const late = revoked.find((i) => track.t[i] >= out.touchdown.t);
+    if (late === undefined) out.flightEndT = out.touchdown.t;
+    else {
+      for (let j = late + 1; j < n; j++) {
+        if (track.seg[j] !== track.seg[j - 1] && track.state[j] === 0) {
+          out.flightEndT = track.t[j - 1];
+          break;
+        }
+      }
+    }
+  }
   for (const i of provisional) out.events.push({ key: 'landed_provisional', t: track.t[i], label: 'Landing inferred (provisional)' });
   if (iLanded >= 0) out.events.push({ key: 'landed', t: track.t[iLanded], label: 'Landing detected' });
   for (const issue of track.issues) {
