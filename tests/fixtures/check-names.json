@@ -1,0 +1,10 @@
+[
+ [0, 4000, []],
+ [17, 4000, ["imu_id", "gps"]],
+ [128, 3400, ["battery_low"]],
+ [128, 0, ["battery_low"]],
+ [128, 4300, ["battery_low"]],
+ [128, 4301, ["battery_high"]],
+ [192, 6258, ["storage_low", "battery_high"]],
+ [64, 6258, ["storage_low"]]
+]

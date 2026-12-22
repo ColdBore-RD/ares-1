@@ -898,6 +898,19 @@ class FlightComputerStatus(SessionCase):
         self.assertEqual(s.bad_lines, 0)
         self.assertEqual(s.status()["link"], "silent")                   # no IMU stream: said so, not hidden
 
+    def test_a_warn_notice_reaches_the_page_as_a_warning(self):
+        lines = ("A,warn,baro_lost,the sensor stopped answering: go is 0 until it is back; check its wiring",
+                 "A,warn,landed_inferred,rest,no baro reading", "A,log,resumed,idle", "A,warn,baro_lost")
+        s = self.start(lambda device: ScriptedPort([(pr.frame(x) + "\r\n").encode() for x in lines]))
+        s.connect("b0")
+        got = []
+        self.assertTrue(wait_for(lambda: got.extend(self.events("pad")) or len(got) >= 2))
+        self.assertTrue(wait_for(lambda: s.bad_lines == 1))              # the one with no text
+        got.extend(self.events("pad"))
+        self.assertEqual(got, [
+            {"kind": "W", "topic": "baro_lost", "text": "the sensor stopped answering: go is 0 until it is back; check its wiring"},
+            {"kind": "W", "topic": "landed_inferred", "text": "rest,no baro reading"}])
+
     def test_a_status_line_that_cannot_be_read_is_counted_not_shown(self):
         script = [(pr.frame("P,1000,PAD,0") + "\r\n").encode(), (pr.frame("T,PAD") + "\r\n").encode()]
         s = self.start(lambda device: ScriptedPort(script))

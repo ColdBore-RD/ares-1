@@ -1,4 +1,4 @@
-// The flight computer's own status lines on the pad (P, Q, T and W; docs/usb-protocol.md,
+// The flight computer's own status lines on the pad (P, Q, T, W and `A,warn`; docs/usb-protocol.md,
 // "Flight computer status lines"). No page code here, so the tests run it in node.
 // A value is shown only while P lines arrive: after STALE_PAD_MS without one, everything is
 // marked stale and no value is kept on screen as if it were current.
@@ -10,13 +10,17 @@ export const CHECK_NAMES = {
   0x01: 'imu_id', 0x02: 'imu_1g', 0x04: 'baro_id', 0x08: 'baro_kpa', 0x10: 'gps',
   0x20: 'lora', 0x40: 'storage_low', 0x80: 'battery_low',
 };
+// No single-cell pack reads above this: the voltage sense wiring is at fault. The battery bit is set for that too.
+export const BATTERY_MAX_MV = 4300;
 const LOG_WARN = new Set(['download', 'full']);
 
-/** Names of the set bits, lowest first; a bit with no name is "bit<n>", never dropped. */
-export function checkNames(bits) {
+/** Names of the set bits, lowest first; a bit with no name is "bit<n>", never dropped. The battery bit is
+ *  "battery_high" above BATTERY_MAX_MV, else "battery_low" (ares/lora.py check_names has the same rule;
+ *  tests/fixtures/check-names.json keeps the two equal). */
+export function checkNames(bits, vbatMv) {
   const out = [];
   for (let i = 0; i < 8; i++) if (bits & (1 << i)) out.push(CHECK_NAMES[1 << i] || `bit${i}`);
-  return out;
+  return vbatMv > BATTERY_MAX_MV ? out.map((n) => (n === 'battery_low' ? 'battery_high' : n)) : out;
 }
 
 export class PadState {
@@ -29,7 +33,7 @@ export class PadState {
     this.pAt = null; // page time (ms) it arrived
     this.q = null; // the boot self-test result (Q)
     this.t = null; // the last state change (T)
-    this.w = null; // the last warning (W)
+    this.w = null; // the last warning (W, or A,warn: the helper sends both as kind W)
   }
 
   /** One `pad` event from the helper, at page time nowMs. */
@@ -58,7 +62,7 @@ export class PadState {
     const p = this.p;
     const t = this.t;
     const st = p.self_test;
-    const failed = st > 0 ? checkNames(st) : [];
+    const failed = st > 0 ? checkNames(st, p.vbat_mv) : [];
     const cells = {
       state: { text: p.state, level: 'good', note: t ? `last change ${t.from} → ${t.to}` : '' },
       // `ap` (the Wi-Fi access point state) is missing in a line from older firmware

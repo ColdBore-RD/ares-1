@@ -303,7 +303,7 @@
     "gps",
     "lora",
     "storage_low",
-    "battery_low"
+    "battery_high"
    ]
   },
   "gap": 65534,

@@ -5,6 +5,10 @@ All notable changes to this project are listed here. The format follows [Keep a 
 ## [Unreleased]
 
 ### Fixed
+- Radio panel: 7 s after the last packet the state, self-test, battery and signal cells say "stale" with their age, and no longer "go". An old "go" stayed on screen.
+- Radio panel: the self-test reads "pending" until the packet says it is done. It read "pass".
+- A failed battery check is named `battery_high` when the reading is above 4.3 V (a wiring fault, not a low pack), and the Radio panel's battery cell is then a warning.
+- `A,warn` lines of the flight computer (for example a barometer that stopped answering) show as the last warning in the Live view. The helper dropped them.
 - Replay: a provisional landing that started before the pressure touchdown estimate and was revoked after it keeps the rest of the descent in view, and when the board later restarts into PAD the flight view ends before that restart instead of running into the next recording.
 - Replay: when a provisional landing after the pressure touchdown estimate is revoked and the file ends in DESCENT, the flight view runs to the end of the file instead of stopping at the early estimate. Provisional landing rows are notes in the event list, so many of them cannot crowd out other events.
 - The flight computer's status line (`P`) is read with its 22nd value, the Wi-Fi access point state. The helper took only 21 values, so every status line of current firmware was dropped as a bad line and the Live view's flight computer panel stayed empty. A 21-value line of older firmware is still read.

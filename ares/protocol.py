@@ -146,6 +146,11 @@ def parse_warning(fields):
     return {"topic": fields[1], "text": text}
 
 
+def parse_warn_notice(fields):
+    """An `A,warn,<topic>,<text>` line as parse_warning gives it, or None."""
+    return parse_warning(["W"] + fields[2:]) if fields[:2] == ["A", "warn"] else None
+
+
 _CRC_TEXT = re.compile(r"[0-9A-F]{4}")          # exactly as the spec writes it
 _HEX = re.compile(r"[0-9A-Fa-f]+")
 _DEC = re.compile(r"[0-9]{1,12}")
