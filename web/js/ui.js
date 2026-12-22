@@ -21,6 +21,18 @@ export function setText(el, text) {
   if (el.textContent !== text) el.textContent = text;
 }
 
+/** The cells of a live panel, {name: {text, level, note}}, into its elements `<prefix>-<name>` and `<prefix>-<name>-note`.
+ *  A warning carries its icon. Level "off" (old, pending or no value) is grey; its text or note says why. */
+export function drawCells(prefix, cells) {
+  for (const [name, c] of Object.entries(cells)) {
+    const value = $(`${prefix}-${name}`);
+    const mark = c.level === 'warn' || c.level === 'critical' ? ICON[c.level] + ' ' : '';
+    setText(value, mark + c.text);
+    value.classList.toggle('off', c.level === 'off');
+    setText($(`${prefix}-${name}-note`), c.note || ' ');
+  }
+}
+
 export function el(tag, className, text) {
   const node = document.createElement(tag);
   if (className) node.className = className;

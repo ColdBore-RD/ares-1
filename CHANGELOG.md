@@ -5,7 +5,8 @@ All notable changes to this project are listed here. The format follows [Keep a 
 ## [Unreleased]
 
 ### Fixed
-- Radio panel: 7 s after the last packet the state, self-test, battery and signal cells say "stale" with their age, and no longer "go". An old "go" stayed on screen.
+- Radio panel: 7 s after the last packet the state, self-test, battery and signal cells turn grey and say "stale" with their age, and no longer "go". An old "go" stayed on screen.
+- Live view: a value that is pending or missing is grey too, in the Radio and the Flight computer panel.
 - Radio panel: the self-test reads "pending" until the packet says it is done. It read "pass".
 - A failed battery check is named `battery_high` when the reading is above 4.3 V (a wiring fault, not a low pack), and the Radio panel's battery cell is then a warning.
 - `A,warn` lines of the flight computer (for example a barometer that stopped answering) show as the last warning in the Live view. The helper dropped them.
