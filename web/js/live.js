@@ -7,7 +7,7 @@ import { AttitudeEstimator, TRUST } from './attitude.js';
 import { qMul, qConj, tiltDeg } from './quat.js';
 import { G0, DEG } from './vehicle.js';
 import { saturated } from './track.js';
-import { $, ICON, setChip, setText, trustLevel } from './ui.js';
+import { $, drawCells, setChip, setText, trustLevel } from './ui.js';
 import { PadState } from './pad.js';
 import { RadioState } from './radio.js';
 
@@ -290,22 +290,14 @@ export class LiveView {
     const link = this.status.link;
     const v = this.pad.view(now, link === 'streaming' || link === 'silent' || link === 'downloading');
     setText($('pad-why'), v.why);
-    for (const [name, c] of Object.entries(v.cells)) {
-      const mark = c.level === 'warn' || c.level === 'critical' ? ICON[c.level] + ' ' : '';
-      setText($('pad-' + name), mark + c.text);
-      setText($('pad-' + name + '-note'), c.note || ' ');
-    }
+    drawCells('pad', v.cells);
   }
 
   /** The radio panel: values only from packets that counted; a reject, a gap and a restart said in words. */
   _drawRadio(now) {
     if ($('live-radio').hidden) return;
     const v = this.radio.view(now);
-    for (const [name, c] of Object.entries(v.cells)) {
-      const mark = c.level === 'warn' || c.level === 'critical' ? ICON[c.level] + ' ' : '';
-      setText($('radio-' + name), mark + c.text);
-      setText($('radio-' + name + '-note'), c.note || ' ');
-    }
+    drawCells('radio', v.cells);
     setText($('radio-events'), v.events.slice(-3).map((e) => e.text).join(' · '));
   }
 
