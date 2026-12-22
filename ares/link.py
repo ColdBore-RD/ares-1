@@ -457,6 +457,13 @@ class Session(threading.Thread):
             # the answer to `ack`, not an info line
             if self._ack is not None and fields[2:] == [str(self._ack["index"]), "ok"]:
                 self._end_ack("marked", "The board marked the file as downloaded.")
+        elif kind == "A" and len(fields) >= 2 and fields[1] == "warn":
+            # a warning of the flight computer, shown like a `W` line: not an info line
+            value = pr.parse_warn_notice(fields)
+            if value is None:
+                self.bad_lines += 1
+            else:
+                self.hub.publish("pad", {"kind": "W", **value})
         elif kind == "A":
             info = pr.parse_info(fields)
             self.info = info or self.info

@@ -5,9 +5,14 @@
 // - A rejected frame is shown as a reject with its reason and changes nothing else. A frame made
 //   with the public test key ("testkey") is never authentic, whatever the receiver said.
 // - A gap in seq is shown as a gap; a new boot as a restart. Nothing is drawn across them.
+// - After STALE_RADIO_MS without a packet that counts, the values of the last one are old: state, self-test,
+//   battery and signal keep their text, at level off, with the age in the note. The old "go" note is gone then.
 // - Before the first position the panel says none. An age of 254 s or more is shown as ">=".
 
+import { BATTERY_MAX_MV } from './pad.js';
+
 export const AGE_MAX = 254;
+export const STALE_RADIO_MS = 7000;
 
 /** Reject reasons that need more than their code word. */
 export const REJECT_TEXT = {
@@ -68,19 +73,26 @@ export class RadioState {
     const p = e.packet;
     const waited = Math.floor((nowMs - this.lastAt) / 1000);
     const failed = p.failed_checks;
+    const tested = p.flag_names.includes('self_test_done');
+    const batteryBad = p.flag_names.includes('low_batt') || p.vbat_mv > BATTERY_MAX_MV;
     const cells = {
       packets: { text: `seq ${p.seq}`, level: latest.lost ? 'warn' : 'good', note: `${latest.lost} lost · boot ${p.boot} · ${waited} s ago` },
       state: { text: p.state_name, level: 'good', note: p.flag_names.join(', ') },
       test: {
-        text: failed.length ? failed.join(', ') : 'pass',
-        level: failed.length ? 'warn' : 'good',
+        text: !tested ? 'pending' : failed.length ? failed.join(', ') : 'pass',
+        level: !tested ? 'off' : failed.length ? 'warn' : 'good',
         note: p.flag_names.includes('go') ? 'go' : 'no go',
       },
-      battery: { text: p.vbat_mv ? `${(p.vbat_mv / 1000).toFixed(2)} V` : 'not measured', level: p.flag_names.includes('low_batt') ? 'warn' : 'good', note: `${p.sats} satellites` },
+      battery: { text: p.vbat_mv ? `${(p.vbat_mv / 1000).toFixed(2)} V` : 'not measured', level: batteryBad ? 'warn' : 'good', note: `${p.sats} satellites` },
       signal: { text: `${e.rssi_dbm.toFixed(1)} dBm`, level: 'good', note: `SNR ${e.snr_db.toFixed(1)} dB` },
       position: positionCell(e.position, waited),
       reject: lastReject,
     };
+    if (nowMs - this.lastAt > STALE_RADIO_MS) {
+      for (const name of ['state', 'test', 'battery', 'signal']) {
+        cells[name] = { text: cells[name].text, level: 'off', note: `stale: no packet for ${waited} s` };
+      }
+    }
     return { seen: true, cells, events: this.events.slice() };
   }
 }

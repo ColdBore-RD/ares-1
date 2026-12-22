@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-import { RadioState, positionCell } from '../../web/js/radio.js';
+import { RadioState, STALE_RADIO_MS, positionCell } from '../../web/js/radio.js';
 
 const ok = (seq, over = {}, extra = {}) => ({
   rx_ms: seq * 1000, verdict: 'ok', rssi_dbm: -90.5, snr_db: 6.2, rejected: {}, lost: 0, receiver_restarts: 0,
@@ -37,6 +37,41 @@ test('a reject is shown with its reason and changes nothing else', () => {
   assert.match(v.cells.reject.note, /tag 1/);
   assert.equal(v.cells.state.text, 'PAD');
   assert.equal(v.cells.position.text, '0.000001, 0.000002');
+});
+
+test('7 s after the last packet that counts, an old go is not shown as good', () => {
+  assert.equal(STALE_RADIO_MS, 7000);
+  const r = new RadioState();
+  r.feed(ok(1, {}, { position: { lat_e7: 11, lon_e7: 22, age_s: 1, at_least: false } }), 0);
+  assert.equal(r.view(7000).cells.test.level, 'good');
+  r.feed({ ...ok(2), verdict: 'tag', packet: undefined, rejected: { tag: 1 } }, 6000);   // a reject keeps nothing fresh
+  const c = r.view(9500).cells;
+  for (const name of ['state', 'test', 'battery', 'signal']) {
+    assert.equal(c[name].level, 'off', name);
+    assert.equal(c[name].note, 'stale: no packet for 9 s', name);
+  }
+  assert.deepEqual(c.position, positionCell({ lat_e7: 11, lon_e7: 22, age_s: 1, at_least: false }, 9));   // its own age rule
+  r.feed(ok(3), 10000);
+  assert.equal(r.view(10000).cells.test.note, 'go');
+});
+
+test('before the self-test is done the panel says pending, not pass', () => {
+  const r = new RadioState();
+  r.feed(ok(1, { flag_names: [] }), 0);
+  const c = r.view(0).cells;
+  assert.equal(c.test.text, 'pending');
+  assert.equal(c.test.level, 'off');
+});
+
+test('the battery cell warns for a low and for an impossibly high reading', () => {
+  const level = (vbat, flags) => {
+    const r = new RadioState();
+    r.feed(ok(1, { vbat_mv: vbat, flag_names: ['self_test_done', ...flags] }), 0);
+    return r.view(0).cells.battery.level;
+  };
+  assert.equal(level(4300, []), 'good');
+  assert.equal(level(4301, []), 'warn');
+  assert.equal(level(3400, ['low_batt']), 'warn');
 });
 
 test('a gap is said as a gap, a new boot as a restart', () => {

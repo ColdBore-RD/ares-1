@@ -84,6 +84,13 @@ class Rules(unittest.TestCase):
                          ["gps_fix", "low_batt", "self_test_done", "go", "bit4", "bit5", "bit6", "bit7"])
         self.assertEqual(lora.bit_names(0, lora.FLAG_NAMES), [])
 
+    def test_the_battery_check_is_named_with_the_voltage(self):
+        """tests/fixtures/check-names.json: [bits, vbat_mv, names]. tests/js/pad.test.mjs reads the same rows."""
+        rows = json.loads((FIXTURES / "check-names.json").read_text("ascii"))
+        self.assertGreaterEqual(len(rows), 6)
+        for bits, vbat_mv, names in rows:
+            self.assertEqual(lora.check_names(bits, vbat_mv), names, (bits, vbat_mv))
+
     def test_a_damaged_or_malformed_line_is_not_read(self):
         good = line(frame())
         self.assertIsNotNone(lora.parse_line(good))
@@ -212,6 +219,8 @@ class PageEvent(unittest.TestCase):
         self.assertEqual(e["packet"]["failed_checks"], ["imu_id", "gps"])
         self.assertEqual(e["packet"]["flag_names"], ["gps_fix", "self_test_done", "go"])
         self.assertIsNone(e["position"])                               # no fix in that packet: none, not 0,0
+        high = lora.Tracker()
+        self.assertEqual(self.feed(high, frame(self_test=0x80, vbat_mv=6258))["packet"]["failed_checks"], ["battery_high"])
         e = self.feed(t, frame(boot=3, seq=14, lat_e7=11, lon_e7=-22, fix_age_s=3))
         self.assertEqual((e["gap"], e["lost"]), (3, 3))
         self.assertEqual((e["position"]["lat_e7"], e["position"]["age_s"]), (11, 3))

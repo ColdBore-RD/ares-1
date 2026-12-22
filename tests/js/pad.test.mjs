@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 
 import { PadState, STALE_PAD_MS, checkNames } from '../../web/js/pad.js';
 
@@ -45,6 +46,16 @@ test('download and full are warnings; a failed self-test names its checks', () =
   assert.match(s.view(10, true).cells.warn.note, /download them, or logging stops/);
   assert.deepEqual(checkNames(0x80 | 0x40), ['storage_low', 'battery_low']);
   assert.deepEqual(checkNames(0), []);
+});
+
+// the same rows are checked against ares/lora.py in tests/test_lora.py
+test('the battery check is named with the voltage: battery_high above 4300 mV', () => {
+  const rows = JSON.parse(readFileSync(new URL('../fixtures/check-names.json', import.meta.url), 'utf8'));
+  assert.ok(rows.length >= 6);
+  for (const [bits, vbat, names] of rows) assert.deepEqual(checkNames(bits, vbat), names, `${bits} at ${vbat} mV`);
+  const s = new PadState();
+  s.feed(P({ self_test: 0x80, go: 0, vbat_mv: 6258 }), 0);
+  assert.equal(s.view(10, true).cells.test.text, 'battery_high');
 });
 
 test('after 3 s without a P line every value is stale, not kept', () => {

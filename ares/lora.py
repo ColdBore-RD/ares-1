@@ -45,6 +45,8 @@ FIELDS = ("type", "boot", "seq", "state", "lat_e7", "lon_e7", "gps_alt_m", "baro
 FLAG_NAMES = {0x01: "gps_fix", 0x02: "low_batt", 0x04: "self_test_done", 0x08: "go"}
 CHECK_NAMES = {0x01: "imu_id", 0x02: "imu_1g", 0x04: "baro_id", 0x08: "baro_kpa", 0x10: "gps",
                0x20: "lora", 0x40: "storage_low", 0x80: "battery_low"}
+CHECK_BATTERY = 0x80
+BATTERY_MAX_MV = 4300     # no single-cell pack reads above this: the voltage sense wiring is at fault
 VERDICTS = ("ok", "length", "type", "tag", "replay", "radio")   # what a receiver may send
 TEST_KEY = bytes([0x5A]) * 32   # the flight firmware's public test key: it authenticates nothing
 LAT_E7_MAX = 900000000
@@ -55,6 +57,14 @@ STATE_NAMES = {0: "PAD", 1: "BOOST", 2: "COAST", 3: "DESCENT", 4: "LANDED"}   # 
 def bit_names(value, names):
     """Names of the set bits, lowest first. A bit with no name is "bit<n>", never dropped."""
     return [names.get(1 << i, "bit%d" % i) for i in range(8) if value & (1 << i)]
+
+
+def check_names(bits, vbat_mv):
+    """Names of the failed self-test checks. The battery bit is set below the floor and for an impossibly high
+    reading, so its name needs the voltage: "battery_high" above BATTERY_MAX_MV, else "battery_low".
+    web/js/pad.js has the same rule; tests/fixtures/check-names.json keeps the two equal."""
+    high = bits & CHECK_BATTERY and vbat_mv > BATTERY_MAX_MV
+    return bit_names(bits, {**CHECK_NAMES, CHECK_BATTERY: "battery_high"} if high else CHECK_NAMES)
 
 
 def parse_line(line):
@@ -196,7 +206,7 @@ class Tracker:
         if packet:
             out["packet"] = {**packet, "state_name": STATE_NAMES.get(packet["state"], "state%d" % packet["state"]),
                              "flag_names": bit_names(packet["flags"], FLAG_NAMES),
-                             "failed_checks": bit_names(packet["self_test"], CHECK_NAMES)}
+                             "failed_checks": check_names(packet["self_test"], packet["vbat_mv"])}
             out["gap"], out["restart"] = self.gap, self.restart
         return out
 
