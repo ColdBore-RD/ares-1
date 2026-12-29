@@ -427,7 +427,8 @@ class Session(threading.Thread):
                     elif self.info and "odr" not in self.info and self.imu in (None, "ok"):
                         # a sketch with no IMU stream; one that reports an IMU fault stays a warning
                         self._set("silent", "Connected. This firmware sends no live samples.", entry, by_design=True)
-                    elif not self.info and self.imu is None and not self.bad_lines and now - opened <= IDENTIFY_S:
+                    elif not self.info and self.imu is None and now - opened <= IDENTIFY_S:
+                        # a damaged line does not end the wait: the port can open in the middle of one
                         self._set("silent", "Connected. Waiting for the board to say what it is.", entry, waiting=True)
                     else:
                         self._set("silent", "Connected, but the board sends no valid samples.", entry)

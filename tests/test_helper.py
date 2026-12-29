@@ -929,9 +929,10 @@ class FlightComputerStatus(SessionCase):
     def test_a_board_that_has_said_nothing_yet_is_waited_for_and_then_a_fault(self):
         self.assertGreater(link.IDENTIFY_S, 5.0)                         # a receiver's status comes every 5 s
         with unittest.mock.patch.object(link, "IDENTIFY_S", 1.5):
-            s = self.start(lambda device: ScriptedPort([]))
+            s = self.start(lambda device: ScriptedPort([b"5,62,0102AB*1234\r\n"]))    # the end of a line cut by the opening
             s.connect("b0")
             self.assertTrue(wait_for(lambda: s.status().get("waiting")))
+            self.assertEqual(s.bad_lines, 1)
             self.assertFalse(s.status().get("by_design"))
             self.assertTrue(wait_for(lambda: "no valid samples" in s.status()["message"], 4.0))
             self.assertFalse(s.status().get("waiting"))
