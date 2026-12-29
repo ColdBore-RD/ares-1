@@ -16,6 +16,7 @@ from . import boards, csvio, logformat as lf, lora, protocol as pr
 from .crc import crc32
 
 SILENT_AFTER_S = 0.5       # no valid sample for this long: the stream is called silent
+IDENTIFY_S = 7.0           # a board that has said nothing yet gets this long: a LoRa receiver reports every 5 s
 BATCH_S = 0.03             # samples are sent to the page about 30 times per second
 DUMP_QUIET_S = 1.0         # a dump with no line for this long is treated as ended
 LIST_WAIT_S = 15.0         # a list with no line for this long is asked for again (the board computes each CRC-32 first)
@@ -236,6 +237,8 @@ class Session(threading.Thread):
         self.bad_lines = self.seq_gaps = self.samples = 0
         self.last_seq = None
         self.last_sample_at = None
+        self.pad_seen = False          # a `P` line came: a flight computer
+        self.receiver_seen = False     # a receiver's plain text came: before its first frame there is no `L` line
         self.info = {}
         self.imu = None
         self.rate_hz = None
@@ -412,10 +415,21 @@ class Session(threading.Thread):
                     self._set("downloading", "Downloading the flight log.", entry)
                 elif since > SILENT_AFTER_S:
                     self.rate_hz = None
-                    if self.radio.last_rx_ms is not None:     # a ground receiver: its lines are LoRa frames
-                        self._set("silent", "Connected to a LoRa receiver. It sends no IMU samples.", entry)
-                    elif self.info and "odr" not in self.info:   # a sketch with no IMU stream
-                        self._set("silent", "Connected. This firmware sends no live samples.", entry)
+                    # What the board is decides, not what its info line holds: the flight sketch gives an `odr` too
+                    # (its log's). A board that has sent a sample on this connection is one that should stream.
+                    if self.samples:
+                        self._set("silent", "Connected, but the board sends no valid samples.", entry)
+                    elif self.radio.last_rx_ms is not None or self.receiver_seen:   # a ground receiver
+                        self._set("silent", "Connected to a LoRa receiver. It sends no IMU samples.", entry, by_design=True)
+                    elif self.pad_seen or self.info.get("sketch") == "flight":
+                        self._set("silent", "Connected to the flight computer. It sends status, not live samples.", entry,
+                                  by_design=True)
+                    elif self.info and "odr" not in self.info and self.imu in (None, "ok"):
+                        # a sketch with no IMU stream; one that reports an IMU fault stays a warning
+                        self._set("silent", "Connected. This firmware sends no live samples.", entry, by_design=True)
+                    elif not self.info and self.imu is None and now - opened <= IDENTIFY_S:
+                        # a damaged line does not end the wait: the port can open in the middle of one
+                        self._set("silent", "Connected. Waiting for the board to say what it is.", entry, waiting=True)
                     else:
                         self._set("silent", "Connected, but the board sends no valid samples.", entry)
                 else:
@@ -427,7 +441,9 @@ class Session(threading.Thread):
             return
         fields = pr.parse(raw)
         if fields is None:
-            if b"*" in raw:                         # looked like a protocol line: count it
+            if raw.startswith(b"GND "):
+                self.receiver_seen = True
+            elif b"*" in raw:                       # looked like a protocol line: count it
                 self.bad_lines += 1
             return
         kind = fields[0]
@@ -507,6 +523,7 @@ class Session(threading.Thread):
             if value is None:
                 self.bad_lines += 1
             else:
+                self.pad_seen = self.pad_seen or kind == "P"
                 self.hub.publish("pad", {"kind": kind, **value})
         if self._dl is not None and kind in ("B", "D", "E", "X"):
             self._dl["rx"].feed(fields)

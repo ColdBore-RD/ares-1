@@ -22,6 +22,15 @@ const LINK_TEXT = {
   connecting: ['warn', 'Connecting'], reconnecting: ['warn', 'Reconnecting'],
 };
 
+/** [level, text] of the connection pill. "No valid samples" is a warning only for a board that should stream: a flight
+ *  computer or a LoRa receiver sends none by design, and the helper says so (`by_design`). A board that has said nothing yet
+ *  is neither, for a few seconds (`waiting`). */
+export function linkChip(status) {
+  if (status.link === 'silent' && status.by_design) return ['good', 'Connected'];
+  if (status.link === 'silent' && status.waiting) return ['off', 'Waiting for the board'];
+  return LINK_TEXT[status.link] || ['off', status.link];
+}
+
 /** One stored file as the board listed it. A mark the board did not send is left out, not guessed. */
 export function fileLabel(f) {
   const launch = f.launch === null ? '' : f.launch ? ' · launch' : ' · no launch';
@@ -238,7 +247,7 @@ export class LiveView {
       this.pad.reset(); // the status of another connection is not this one's
       this.radio.reset();
     }
-    const [level, text] = LINK_TEXT[s.link] || ['off', s.link];
+    const [level, text] = linkChip(s);
     const who = s.board ? ` · ${s.board.label}${s.board.hint ? ' ' + s.board.hint : ''}` : '';
     setChip($('live-status'), level, text + who);
     setChip($('link-chip'), level, text);

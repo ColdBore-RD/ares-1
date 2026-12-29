@@ -50,7 +50,7 @@ The helper passes each line to the page as a `pad` event. The Live view shows th
 
 ### `L`: a ground receiver's frame
 
-A ground receiver (its firmware is not published) prints `L,<rx_ms>,<verdict>,<rssi_x10>,<snr_x10>,<frame hex>` for every LoRa frame it received (`ares/lora.py` holds the rules). The helper holds a receiver open like any board on the allowlist and passes each line to the page as a `radio` event. `<verdict>` is `ok`, or why the receiver rejected the frame: `length`, `type`, `tag`, `replay` or `radio`.
+A ground receiver (its firmware is not published) prints `L,<rx_ms>,<verdict>,<rssi_x10>,<snr_x10>,<frame hex>` for every LoRa frame it received (`ares/lora.py` holds the rules). The helper holds a receiver open like any board on the allowlist and passes each line to the page as a `radio` event. The receiver also prints plain text lines that start with `GND `, its status among them: the helper takes from them only that this board is a receiver, so one that has heard no frame yet is not shown as a board without samples. `<verdict>` is `ok`, or why the receiver rejected the frame: `length`, `type`, `tag`, `replay` or `radio`.
 
 The laptop holds no LoRa key, so it cannot tell an authentic frame from a forged one: it trusts the receiver's verdict, and the trust boundary is the receiver. The one frame it refuses itself is one whose tag verifies under the public test key (32 bytes of `0x5A`, which authenticates nothing): it is counted under the reason `testkey` and never shown as authentic, whatever verdict the line carries, because a receiver built with that key says `ok` to a rocket built the same way.
 

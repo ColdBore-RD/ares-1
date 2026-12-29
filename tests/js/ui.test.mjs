@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { ICON, drawCells } from '../../web/js/ui.js';
 import { PadState } from '../../web/js/pad.js';
 import { RadioState } from '../../web/js/radio.js';
+import { linkChip } from '../../web/js/live.js';
 
 /** Stand-in elements, made when asked for: text and a class list, all that drawCells touches. */
 function page() {
@@ -19,6 +20,18 @@ function page() {
 const packet = (flagNames) => ({
   verdict: 'ok', rssi_dbm: -90, snr_db: 6, rejected: {}, lost: 0, receiver_restarts: 0, gap: 0, restart: false, position: null,
   packet: { seq: 1, boot: 1, state_name: 'PAD', vbat_mv: 3950, sats: 9, flag_names: flagNames, failed_checks: [] },
+});
+
+test('the connection pill warns only for a board that should stream and does not', () => {
+  const flight = { link: 'silent', by_design: true, sketch: 'flight' };
+  const receiver = { link: 'silent', by_design: true, sketch: null };
+  const imuStream = { link: 'silent', sketch: 'imu_stream' };
+  assert.deepEqual(linkChip(flight), ['good', 'Connected']);
+  assert.deepEqual(linkChip(receiver), ['good', 'Connected']);
+  assert.deepEqual(linkChip(imuStream), ['warn', 'No valid samples']);
+  assert.deepEqual(linkChip({ link: 'silent', waiting: true }), ['off', 'Waiting for the board']);
+  assert.deepEqual(linkChip({ link: 'streaming' }), ['good', 'Live']);
+  assert.deepEqual(linkChip({ link: 'something new' }), ['off', 'something new']);
 });
 
 test('a cell with level off is grey, and no longer once it is good again', () => {
