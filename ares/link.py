@@ -236,6 +236,7 @@ class Session(threading.Thread):
         self.bad_lines = self.seq_gaps = self.samples = 0
         self.last_seq = None
         self.last_sample_at = None
+        self.pad_seen = False          # a `P` line came: a flight computer
         self.info = {}
         self.imu = None
         self.rate_hz = None
@@ -412,10 +413,17 @@ class Session(threading.Thread):
                     self._set("downloading", "Downloading the flight log.", entry)
                 elif since > SILENT_AFTER_S:
                     self.rate_hz = None
-                    if self.radio.last_rx_ms is not None:     # a ground receiver: its lines are LoRa frames
-                        self._set("silent", "Connected to a LoRa receiver. It sends no IMU samples.", entry)
+                    # What the board is decides, not what its info line holds: the flight sketch gives an `odr` too
+                    # (its log's). A board that has sent a sample on this connection is one that should stream.
+                    if self.samples:
+                        self._set("silent", "Connected, but the board sends no valid samples.", entry)
+                    elif self.radio.last_rx_ms is not None:   # a ground receiver: its lines are LoRa frames
+                        self._set("silent", "Connected to a LoRa receiver. It sends no IMU samples.", entry, by_design=True)
+                    elif self.pad_seen or self.info.get("sketch") == "flight":
+                        self._set("silent", "Connected to the flight computer. It sends status, not live samples.", entry,
+                                  by_design=True)
                     elif self.info and "odr" not in self.info:   # a sketch with no IMU stream
-                        self._set("silent", "Connected. This firmware sends no live samples.", entry)
+                        self._set("silent", "Connected. This firmware sends no live samples.", entry, by_design=True)
                     else:
                         self._set("silent", "Connected, but the board sends no valid samples.", entry)
                 else:
@@ -507,6 +515,7 @@ class Session(threading.Thread):
             if value is None:
                 self.bad_lines += 1
             else:
+                self.pad_seen = self.pad_seen or kind == "P"
                 self.hub.publish("pad", {"kind": kind, **value})
         if self._dl is not None and kind in ("B", "D", "E", "X"):
             self._dl["rx"].feed(fields)

@@ -323,6 +323,7 @@ Issues and pull requests are welcome. Before you open a PR:
 | "The port is in use by another program" | A serial monitor or another tool holds the port | Close it there; the helper connects by itself |
 | "Connected, but the board sends no valid samples" | The firmware runs but its sensor does not answer | Check the sensor's wiring; the firmware tries again by itself |
 | Live view shows "No live data" | No sample for more than half a second: the board was unplugged or its sensor lost power | Plug it in or restore power; the view recovers by itself |
+| "Connected to the flight computer. It sends status, not live samples." | Normal: the flight sketch logs to its flash | Read the Flight computer panel; use "Download flight log" for the data |
 | "Connected. This firmware sends no live samples." | The board runs a download-only firmware | Use "Download flight log", or flash a firmware that streams |
 | The demo does not start: port 8765 is in use | Another copy is running | Stop it, or start with `--port 8800` |
 | One `api/status` error in the browser console in static mode | The page looks for the helper and there is none | Nothing: replay does not need the helper |

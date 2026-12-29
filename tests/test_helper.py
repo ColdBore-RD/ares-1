@@ -897,6 +897,38 @@ class FlightComputerStatus(SessionCase):
         self.assertEqual((t["from"], t["to"]), ("BOOT", "PAD"))
         self.assertEqual(s.bad_lines, 0)
         self.assertEqual(s.status()["link"], "silent")                   # no IMU stream: said so, not hidden
+        self.assertTrue(s.status()["by_design"])                         # and it is not a fault
+        self.assertIn("flight computer", s.status()["message"])
+
+    def test_a_flight_sketch_with_an_odr_in_its_info_is_not_a_fault(self):
+        # its info line gives the IMU rate of the log (`odr`), as a streaming sketch gives the rate of its stream
+        s = self.start(lambda device: ScriptedPort([(pr.frame("A,flight,1,part=3,odr=104") + "\r\n").encode()]))
+        s.connect("b0")
+        self.assertTrue(wait_for(lambda: s.status().get("by_design")))
+        self.assertEqual(s.status()["link"], "silent")
+        self.assertIn("flight computer", s.status()["message"])
+
+    def test_status_lines_alone_name_a_flight_computer(self):
+        # the answer to `info` was lost, and the `P` line came
+        board = fakeboard.FakeBoard(VEH, sketch="flight", stream=False, pad=True)
+        real = board._command
+        board._command = lambda text: None if text == "info" else real(text)
+        s = self.start(lambda device: board)
+        s.connect("b0")
+        self.assertTrue(wait_for(lambda: s.status().get("by_design")))
+        self.assertIsNone(s.status()["sketch"])
+        self.assertIn("flight computer", s.status()["message"])
+
+    def test_a_streaming_sketch_that_stops_or_never_starts_is_a_fault(self):
+        info = (pr.frame("A,imu_stream,1,part=1,odr=104") + "\r\n").encode()
+        for script in ([info, sample_line(0), sample_line(1)], [info]):
+            with self.subTest(lines=len(script)):
+                s = self.start(lambda device: ScriptedPort(list(script)))
+                s.connect("b0")
+                self.assertTrue(self.link_is("silent"))
+                self.assertFalse(s.status().get("by_design"))
+                self.assertIn("no valid samples", s.status()["message"])
+                self.stop()
 
     def test_a_warn_notice_reaches_the_page_as_a_warning(self):
         lines = ("A,warn,baro_lost,the sensor stopped answering: go is 0 until it is back; check its wiring",
@@ -946,6 +978,7 @@ class ReceiverLines(SessionCase):
         self.assertEqual(got[0]["rssi_dbm"], -90.5)
         self.assertTrue(self.link_is("silent"))
         self.assertIn("LoRa receiver", s.status()["message"])
+        self.assertTrue(s.status()["by_design"])
 
 
 class DemoMode(unittest.TestCase):
