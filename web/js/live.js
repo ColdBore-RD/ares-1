@@ -23,9 +23,11 @@ const LINK_TEXT = {
 };
 
 /** [level, text] of the connection pill. "No valid samples" is a warning only for a board that should stream: a flight
- *  computer or a LoRa receiver sends none by design, and the helper says so (`by_design`). */
+ *  computer or a LoRa receiver sends none by design, and the helper says so (`by_design`). A board that has said nothing yet
+ *  is neither, for a few seconds (`waiting`). */
 export function linkChip(status) {
   if (status.link === 'silent' && status.by_design) return ['good', 'Connected'];
+  if (status.link === 'silent' && status.waiting) return ['off', 'Waiting for the board'];
   return LINK_TEXT[status.link] || ['off', status.link];
 }
 

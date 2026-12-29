@@ -29,6 +29,7 @@ test('the connection pill warns only for a board that should stream and does not
   assert.deepEqual(linkChip(flight), ['good', 'Connected']);
   assert.deepEqual(linkChip(receiver), ['good', 'Connected']);
   assert.deepEqual(linkChip(imuStream), ['warn', 'No valid samples']);
+  assert.deepEqual(linkChip({ link: 'silent', waiting: true }), ['off', 'Waiting for the board']);
   assert.deepEqual(linkChip({ link: 'streaming' }), ['good', 'Live']);
   assert.deepEqual(linkChip({ link: 'something new' }), ['off', 'something new']);
 });

@@ -926,6 +926,16 @@ class FlightComputerStatus(SessionCase):
         self.assertIn("LoRa receiver", s.status()["message"])
         self.assertEqual(s.bad_lines, 0)
 
+    def test_a_board_that_has_said_nothing_yet_is_waited_for_and_then_a_fault(self):
+        self.assertGreater(link.IDENTIFY_S, 5.0)                         # a receiver's status comes every 5 s
+        with unittest.mock.patch.object(link, "IDENTIFY_S", 1.5):
+            s = self.start(lambda device: ScriptedPort([]))
+            s.connect("b0")
+            self.assertTrue(wait_for(lambda: s.status().get("waiting")))
+            self.assertFalse(s.status().get("by_design"))
+            self.assertTrue(wait_for(lambda: "no valid samples" in s.status()["message"], 4.0))
+            self.assertFalse(s.status().get("waiting"))
+
     def test_a_sketch_without_an_odr_is_a_fault_only_when_it_reports_an_imu_fault(self):
         info = (pr.frame("A,some_sketch,1,files=1") + "\r\n").encode()
         for imu, by_design in ((None, True), ("0", True), ("1", False), ("2", False)):

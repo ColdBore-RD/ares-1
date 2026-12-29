@@ -16,6 +16,7 @@ from . import boards, csvio, logformat as lf, lora, protocol as pr
 from .crc import crc32
 
 SILENT_AFTER_S = 0.5       # no valid sample for this long: the stream is called silent
+IDENTIFY_S = 7.0           # a board that has said nothing yet gets this long: a LoRa receiver reports every 5 s
 BATCH_S = 0.03             # samples are sent to the page about 30 times per second
 DUMP_QUIET_S = 1.0         # a dump with no line for this long is treated as ended
 LIST_WAIT_S = 15.0         # a list with no line for this long is asked for again (the board computes each CRC-32 first)
@@ -426,6 +427,8 @@ class Session(threading.Thread):
                     elif self.info and "odr" not in self.info and self.imu in (None, "ok"):
                         # a sketch with no IMU stream; one that reports an IMU fault stays a warning
                         self._set("silent", "Connected. This firmware sends no live samples.", entry, by_design=True)
+                    elif not self.info and self.imu is None and not self.bad_lines and now - opened <= IDENTIFY_S:
+                        self._set("silent", "Connected. Waiting for the board to say what it is.", entry, waiting=True)
                     else:
                         self._set("silent", "Connected, but the board sends no valid samples.", entry)
                 else:
