@@ -919,6 +919,24 @@ class FlightComputerStatus(SessionCase):
         self.assertIsNone(s.status()["sketch"])
         self.assertIn("flight computer", s.status()["message"])
 
+    def test_a_receiver_that_has_heard_no_frame_is_not_a_fault(self):
+        s = self.start(lambda device: ScriptedPort([b"GND status radio=0 rx=0 bad=0 last_rx=never\r\n"]))
+        s.connect("b0")
+        self.assertTrue(wait_for(lambda: s.status().get("by_design")))
+        self.assertIn("LoRa receiver", s.status()["message"])
+        self.assertEqual(s.bad_lines, 0)
+
+    def test_a_sketch_without_an_odr_is_a_fault_only_when_it_reports_an_imu_fault(self):
+        info = (pr.frame("A,some_sketch,1,files=1") + "\r\n").encode()
+        for imu, by_design in ((None, True), ("0", True), ("1", False), ("2", False)):
+            with self.subTest(imu=imu):
+                script = [info] + ([(pr.frame("S,1000,%s,0,0,0" % imu) + "\r\n").encode()] if imu else [])
+                s = self.start(lambda device: ScriptedPort(list(script)))
+                s.connect("b0")
+                self.assertTrue(self.link_is("silent"))
+                self.assertEqual(bool(s.status().get("by_design")), by_design)
+                self.stop()
+
     def test_a_streaming_sketch_that_stops_or_never_starts_is_a_fault(self):
         info = (pr.frame("A,imu_stream,1,part=1,odr=104") + "\r\n").encode()
         for script in ([info, sample_line(0), sample_line(1)], [info]):

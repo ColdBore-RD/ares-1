@@ -237,6 +237,7 @@ class Session(threading.Thread):
         self.last_seq = None
         self.last_sample_at = None
         self.pad_seen = False          # a `P` line came: a flight computer
+        self.receiver_seen = False     # a receiver's plain text came: before its first frame there is no `L` line
         self.info = {}
         self.imu = None
         self.rate_hz = None
@@ -417,12 +418,13 @@ class Session(threading.Thread):
                     # (its log's). A board that has sent a sample on this connection is one that should stream.
                     if self.samples:
                         self._set("silent", "Connected, but the board sends no valid samples.", entry)
-                    elif self.radio.last_rx_ms is not None:   # a ground receiver: its lines are LoRa frames
+                    elif self.radio.last_rx_ms is not None or self.receiver_seen:   # a ground receiver
                         self._set("silent", "Connected to a LoRa receiver. It sends no IMU samples.", entry, by_design=True)
                     elif self.pad_seen or self.info.get("sketch") == "flight":
                         self._set("silent", "Connected to the flight computer. It sends status, not live samples.", entry,
                                   by_design=True)
-                    elif self.info and "odr" not in self.info:   # a sketch with no IMU stream
+                    elif self.info and "odr" not in self.info and self.imu in (None, "ok"):
+                        # a sketch with no IMU stream; one that reports an IMU fault stays a warning
                         self._set("silent", "Connected. This firmware sends no live samples.", entry, by_design=True)
                     else:
                         self._set("silent", "Connected, but the board sends no valid samples.", entry)
@@ -435,7 +437,9 @@ class Session(threading.Thread):
             return
         fields = pr.parse(raw)
         if fields is None:
-            if b"*" in raw:                         # looked like a protocol line: count it
+            if raw.startswith(b"GND "):
+                self.receiver_seen = True
+            elif b"*" in raw:                       # looked like a protocol line: count it
                 self.bad_lines += 1
             return
         kind = fields[0]
