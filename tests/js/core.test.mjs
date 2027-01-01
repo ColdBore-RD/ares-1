@@ -668,6 +668,21 @@ test('several power-ups: a final LANDED after a clock reset and a provisional on
   assert.equal(analyze(buildTrack(log, vehicle)).landed, null);
 });
 
+test('a second launch after the landing, in the same power-up, does not change the numbers of the first flight', () => {
+  const alone = analyze(buildTrack(decodeLog(demo), vehicle));
+  const log = decodeLog(demo);
+  const end = log.records.filter((r) => r.type === 'data').at(-1);
+  const again = decodeLog(demo).records.filter((r) => r.type === 'data');
+  const from = again.findIndex((r) => r.state === 1);
+  const second = again.slice(from, from + 600); // the boost and some of the coast, higher and harder than the first
+  log.records.push(...second.map((r, k) => ({
+    ...r, t_ms: end.t_ms + 1000 + r.t_ms - second[0].t_ms, seq: (end.seq + 1 + k) % 65536, pressure_pa: r.pressure_pa - 3000, accel: r.accel.map((a) => Math.round(a * 1.5)),
+  })));
+  const tr = buildTrack(log, vehicle);
+  assert.equal(tr.segments.length, 2);
+  near(fromLaunch(analyze(tr)), fromLaunch(alone));
+});
+
 test('several power-ups: with no pressure on the pad, the pad pressure is the one the restart in flight saved', () => {
   const log = fivePowerUps();
   log.header = { ...log.header, pad_pressure_pa: demoTruth.pad_pressure_pa + 900 }; // written by the first power-up

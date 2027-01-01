@@ -100,7 +100,7 @@ export function analyze(track) {
   if (!n) return out;
 
   const iLaunch = track.state.indexOf(1);
-  const { from, to, savedPad } = iLaunch >= 0 ? flightRange(track, iLaunch) : { from: 0, to: n, savedPad: NaN };
+  let { from, to, savedPad } = iLaunch >= 0 ? flightRange(track, iLaunch) : { from: 0, to: n, savedPad: NaN };
   const flightFrom = Math.max(iLaunch, 0); // with a launch, nothing before it is part of the flight
 
   // pad pressure: the median over the PAD samples before the launch in its power-up (no launch: those of the first
@@ -153,6 +153,9 @@ export function analyze(track) {
       if (iRun < 0) provisional.push(iRun = i);
     } else iLanded = i;
   }
+  // a second launch in the same power-up, after the landing, is another flight
+  const iAgain = iLaunch >= 0 && iLanded >= 0 ? track.state.indexOf(1, iLanded) : -1;
+  if (iAgain >= 0 && iAgain < to) to = iAgain;
   if (iLanded >= 0) out.landed = { t: track.t[iLanded], index: iLanded, atRestT: iRun >= 0 ? track.t[iRun] : null };
   if (iLaunch >= 0) {
     out.tLaunch = track.t[iLaunch];
