@@ -652,6 +652,33 @@ test('several power-ups: a restart that first shows a provisional LANDED, with n
   assert.ok(an.landed && an.landed.index > tr.segments[1].start);
 });
 
+test('several power-ups: a final LANDED after a clock reset and a provisional one is the landing, with no time carried over', () => {
+  const log = decodeLog(demo);
+  const data = log.records.filter((r) => r.type === 'data');
+  const landed = data.filter((r) => r.state === 4);
+  for (const r of landed.slice(0, 3)) r.flags |= FLAG_LANDED_PROVISIONAL;
+  const t0 = landed[3].t_ms;
+  for (const r of log.records.slice(log.records.indexOf(landed[3]))) r.t_ms -= t0;
+  const tr = buildTrack(log, vehicle);
+  assert.equal(tr.segments.length, 3);
+  const an = analyze(tr);
+  assert.deepEqual([an.landed.index, an.landed.atRestT], [tr.segments[2].start, null]);
+  // with a boot record that says "not in flight" it is another power-up
+  log.records.splice(log.records.indexOf(landed[3]), 0, bootRecord(3));
+  assert.equal(analyze(buildTrack(log, vehicle)).landed, null);
+});
+
+test('several power-ups: with no pressure on the pad, the pad pressure is the one the restart in flight saved', () => {
+  const log = fivePowerUps();
+  log.header = { ...log.header, pad_pressure_pa: demoTruth.pad_pressure_pa + 900 }; // written by the first power-up
+  const from = log.records.findIndex((r) => r.type === 'boot' && r.boot_count === 3);
+  const to = log.records.findIndex((r) => r.type === 'boot' && r.since_launch_ms !== NOT_IN_FLIGHT);
+  for (const r of log.records.slice(from, to)) if (r.type === 'data') r.pressure_pa = 0;
+  const an = analyze(buildTrack(log, vehicle));
+  assert.equal(an.padPressure, log.records[to].pad_pressure_pa);
+  assert.ok(an.apogee.alt > 100);
+});
+
 /** A header part 2 record (the firmware build commit) with a valid CRC. */
 function buildRecord(text, parts = 3) {
   const b = new Uint8Array(32);

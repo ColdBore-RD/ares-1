@@ -51,12 +51,14 @@ function localFit(track, y, half, minPoints) {
   return { value, slope };
 }
 
+const isProvisional = (track, i) => track.state[i] === 4 && (track.flags[i] & FLAG_LANDED_PROVISIONAL) !== 0;
+
 /**
  * Did boot segment s resume a flight that began before the restart? Then it belongs to the power-up before it.
  * The boot record says so, or the state does: a fresh start logs PAD records before a BOOST, and never goes from
  * PAD straight to COAST or DESCENT (that is a resume that had to wait for a pressure reading). A leading BOOST counts
  * only without a boot record: with one that says "not in flight", the PAD records are lost. A provisional LANDED is a
- * flight that is not over.
+ * flight that is not over, so a final LANDED right after one, with no boot record between them, is its landing.
  */
 function resumesFlight(track, s) {
   const { boot, start, end } = track.segments[s];
@@ -66,12 +68,13 @@ function resumesFlight(track, s) {
   if (i === end) return false;
   const state = track.state[i];
   if (state === 1) return i === start && !boot;
-  return state !== 4 || (track.flags[i] & FLAG_LANDED_PROVISIONAL) !== 0;
+  if (state === 4 && !isProvisional(track, i)) return i === start && !boot && start > 0 && isProvisional(track, start - 1);
+  return true;
 }
 
 /**
- * The samples [from, to) of the power-up that holds the first BOOST record, at index iLaunch. A file can hold
- * several power-ups; a restart in flight is not a new one.
+ * The power-up that holds the first BOOST record, at index iLaunch: its samples [from, to), and the pad pressure that
+ * a boot record of it saved (NaN without one). A file can hold several power-ups; a restart in flight is not a new one.
  */
 function flightRange(track, iLaunch) {
   const segs = track.segments;
@@ -79,7 +82,8 @@ function flightRange(track, iLaunch) {
   let b = a;
   while (a > 0 && resumesFlight(track, a)) a--;
   while (b + 1 < segs.length && resumesFlight(track, b + 1)) b++;
-  return [segs[a].start, segs[b].end];
+  const saved = segs.slice(a, b + 1).find((s) => s.boot && s.boot.pad_pressure_pa > 0);
+  return { from: segs[a].start, to: segs[b].end, savedPad: saved ? saved.boot.pad_pressure_pa : NaN };
 }
 
 /**
@@ -96,17 +100,18 @@ export function analyze(track) {
   if (!n) return out;
 
   const iLaunch = track.state.indexOf(1);
-  const [from, to] = iLaunch >= 0 ? flightRange(track, iLaunch) : [0, n];
+  const { from, to, savedPad } = iLaunch >= 0 ? flightRange(track, iLaunch) : { from: 0, to: n, savedPad: NaN };
   const flightFrom = Math.max(iLaunch, 0); // with a launch, nothing before it is part of the flight
 
   // pad pressure: the median over the PAD samples before the launch in its power-up (no launch: those of the first
-  // boot), else the header value, which the first boot of the file wrote
+  // boot), else the one a restart in flight saved, else the header value, which the first boot of the file wrote
   const pad = [];
   const padEnd = iLaunch >= 0 ? iLaunch : track.segments[0].end;
   for (let i = from; i < padEnd; i++) {
     if (track.state[i] === 0 && !Number.isNaN(track.pressure[i])) pad.push(track.pressure[i]);
   }
   let p0 = median(pad);
+  if (Number.isNaN(p0)) p0 = savedPad;
   if (Number.isNaN(p0) && from === 0 && track.header.pad_pressure_pa > 0) p0 = track.header.pad_pressure_pa;
   if (Number.isNaN(p0)) p0 = median(Array.from(track.pressure.subarray(from, Math.min(to, from + 50))).filter((v) => !Number.isNaN(v)));
   out.padPressure = p0;
@@ -182,7 +187,7 @@ export function analyze(track) {
   // while a landing is provisional, or when a provisional landing went back to DESCENT at or after the estimate (the
   // flight went on, so the estimate was early; the run may have started before it): the rest of the descent stays in
   // view.
-  const endsProvisional = track.state[to - 1] === 4 && (track.flags[to - 1] & FLAG_LANDED_PROVISIONAL) !== 0;
+  const endsProvisional = isProvisional(track, to - 1);
   const wentOn = out.touchdown !== null && revoked.some((i) => track.t[i] >= out.touchdown.t);
   if (out.landed) out.flightEndT = out.landed.t;
   else if (out.touchdown && !endsProvisional && !wentOn) out.flightEndT = out.touchdown.t;
