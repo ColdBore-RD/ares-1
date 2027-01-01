@@ -616,6 +616,42 @@ test('several power-ups: a flight with no landing record does not take one from 
   assert.equal(an.flightEndT, tr.t[tr.segments.at(-2).start - 1]);
 });
 
+test('several power-ups: a second flight whose PAD records are lost is not part of the first', () => {
+  const alone = analyze(buildTrack(decodeLog(demo), vehicle));
+  const log = decodeLog(demo);
+  const second = decodeLog(demo).records;
+  for (const r of second) if (r.type === 'data') r.pressure_pa -= 3000; // it would read higher than the first
+  log.records.push(bootRecord(3), ...second.slice(second.findIndex((r) => r.state === 1)));
+  const an = analyze(buildTrack(log, vehicle));
+  near(fromLaunch(an), fromLaunch(alone));
+});
+
+test('several power-ups: a flight that ends in a provisional landing ends the same with a power-up after it', () => {
+  const log = decodeLog(demo);
+  const data = log.records.filter((r) => r.type === 'data');
+  const landed = data.filter((r) => r.state === 4);
+  for (const r of landed) r.flags |= FLAG_LANDED_PROVISIONAL;
+  log.records.push(...atRest(3, 0, demoTruth.pad_pressure_pa, 30));
+  const tr = buildTrack(log, vehicle);
+  const an = analyze(tr);
+  assert.ok(an.touchdown);
+  assert.equal(an.landed, null);
+  assert.equal(an.flightEndT, tr.t[tr.segments.at(-1).start - 1]);
+});
+
+test('several power-ups: a restart that first shows a provisional LANDED, with no boot record, stays part of the flight', () => {
+  const log = decodeLog(demo);
+  const i = log.records.findIndex((r) => r.type === 'boot');
+  const after = log.records.slice(i + 1);
+  const landed = after.findIndex((r) => r.state === 4);
+  for (const r of after.slice(landed, landed + 3)) if (r.type === 'data') r.flags |= FLAG_LANDED_PROVISIONAL;
+  log.records = [...log.records.slice(0, i), ...after.slice(landed).map((r) => (r.type === 'data' ? { ...r, t_ms: r.t_ms - after[landed].t_ms } : r))];
+  const tr = buildTrack(log, vehicle);
+  assert.equal(tr.segments.length, 2);
+  const an = analyze(tr);
+  assert.ok(an.landed && an.landed.index > tr.segments[1].start);
+});
+
 /** A header part 2 record (the firmware build commit) with a valid CRC. */
 function buildRecord(text, parts = 3) {
   const b = new Uint8Array(32);

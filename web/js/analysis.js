@@ -54,7 +54,9 @@ function localFit(track, y, half, minPoints) {
 /**
  * Did boot segment s resume a flight that began before the restart? Then it belongs to the power-up before it.
  * The boot record says so, or the state does: a fresh start logs PAD records before a BOOST, and never goes from
- * PAD straight to COAST or DESCENT (that is a resume that had to wait for a pressure reading).
+ * PAD straight to COAST or DESCENT (that is a resume that had to wait for a pressure reading). A leading BOOST counts
+ * only without a boot record: with one that says "not in flight", the PAD records are lost. A provisional LANDED is a
+ * flight that is not over.
  */
 function resumesFlight(track, s) {
   const { boot, start, end } = track.segments[s];
@@ -63,7 +65,8 @@ function resumesFlight(track, s) {
   while (i < end && track.state[i] === 0) i++;
   if (i === end) return false;
   const state = track.state[i];
-  return state === 2 || state === 3 || (state === 1 && i === start);
+  if (state === 1) return i === start && !boot;
+  return state !== 4 || (track.flags[i] & FLAG_LANDED_PROVISIONAL) !== 0;
 }
 
 /**
@@ -175,11 +178,11 @@ export function analyze(track) {
     }
   }
   // Where the flight ends for the Replay view: the final landing, else the touchdown from pressure, else the last record
-  // of the flight's power-up (null when that is the end of the file). The touchdown is not taken when the file ends
+  // of the flight's power-up (null when that is the end of the file). The touchdown is not taken when its records end
   // while a landing is provisional, or when a provisional landing went back to DESCENT at or after the estimate (the
   // flight went on, so the estimate was early; the run may have started before it): the rest of the descent stays in
   // view.
-  const endsProvisional = to === n && track.state[n - 1] === 4 && (track.flags[n - 1] & FLAG_LANDED_PROVISIONAL) !== 0;
+  const endsProvisional = track.state[to - 1] === 4 && (track.flags[to - 1] & FLAG_LANDED_PROVISIONAL) !== 0;
   const wentOn = out.touchdown !== null && revoked.some((i) => track.t[i] >= out.touchdown.t);
   if (out.landed) out.flightEndT = out.landed.t;
   else if (out.touchdown && !endsProvisional && !wentOn) out.flightEndT = out.touchdown.t;
