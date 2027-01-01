@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 import { crc16, crc32 } from '../../web/js/crc.js';
-import { decodeLog, RECORD_SIZE, ALT_UNKNOWN, FLAG_BARO_FAULT, FLAG_LANDED_PROVISIONAL, FLAG_NAMES, utcText, firstUtcDate } from '../../web/js/logformat.js';
+import { decodeLog, RECORD_SIZE, ALT_UNKNOWN, FLAG_BARO_FAULT, FLAG_LANDED_PROVISIONAL, FLAG_NAMES, NOT_IN_FLIGHT, utcText, firstUtcDate } from '../../web/js/logformat.js';
 import { parseCsv } from '../../web/js/csv.js';
 import { Vehicle, G0, DEG } from '../../web/js/vehicle.js';
 import { buildTrack, indexAt } from '../../web/js/track.js';
@@ -526,6 +526,94 @@ test('provisional LANDED: no landing time is carried across missing records', ()
   const an = analyze(buildTrack(log, vehicle));
   assert.deepEqual([an.landed.t, an.landed.atRestT], [182, 62]);
   assert.deepEqual(an.events.filter((e) => e.key === 'landed_provisional').map((e) => e.t), [55, 62]);
+});
+
+// Several power-ups in one file, all made up: each is a boot record, then records on a clock that starts again.
+const bootRecord = (boot_count) => ({
+  type: 'boot', offset: 0, t_ms: 90, reset_reason: 1, resumed_state: 0, boot_count, since_launch_ms: NOT_IN_FLIGHT, pad_pressure_pa: 0,
+});
+const atRest = (boot_count, state, pressure_pa, seconds) => [
+  bootRecord(boot_count),
+  ...Array.from({ length: seconds }, (_, k) => ({
+    type: 'data', offset: 0, t_ms: 100 + 1000 * k, state, flags: 0, accel: [0, 1025, 0], gyro: [1, 1, 1], pressure_pa, temp_c_x100: 2000, vbat_mv: 4000, seq: k,
+  })),
+];
+/** The demo flight (it restarts at ejection) as the third of five power-ups; the others are at other pressures. */
+function fivePowerUps() {
+  const log = decodeLog(demo);
+  const p0 = demoTruth.pad_pressure_pa;
+  log.records = [
+    ...atRest(1, 4, p0 + 900, 40), ...atRest(2, 0, p0 + 400, 60), bootRecord(3), ...log.records, ...atRest(5, 0, p0 - 6000, 50), ...atRest(6, 4, p0 - 6000, 20),
+  ];
+  return log;
+}
+
+/** The analysis with every time counted from the launch. */
+function fromLaunch(an) {
+  const at = (x) => x && { ...x, t: x.t - an.tLaunch, index: undefined };
+  return {
+    pad: an.padPressure, apogee: at(an.apogee), touchdown: at(an.touchdown), landed: at(an.landed), end: an.flightEndT - an.tLaunch,
+    boost: at(an.peakBoost), speed: at(an.maxSpeed), descentRate: an.descentRate,
+    events: an.events.filter((e) => e.key !== 'restart').map(at),
+  };
+}
+
+/** Equal, numbers to 0.01: on another clock offset a sample at the edge of a fit window can fall outside it. */
+function near(a, b, path = '') {
+  if (typeof b === 'number') assert.ok(Math.abs(a - b) < 0.01, `${path}: ${a} vs ${b}`);
+  else if (b && typeof b === 'object') {
+    assert.deepEqual(Object.keys(a), Object.keys(b), path);
+    for (const k of Object.keys(b)) near(a[k], b[k], `${path}.${k}`);
+  } else assert.equal(a, b, path);
+}
+
+test('several power-ups: the top, the landing and the flight time are those of the power-up with the launch', () => {
+  const alone = analyze(buildTrack(decodeLog(demo), vehicle));
+  const tr = buildTrack(fivePowerUps(), vehicle);
+  const an = analyze(tr);
+  assert.equal(tr.segments.length, 6); // five power-ups, one of them with a restart in flight
+  near(fromLaunch(an), fromLaunch(alone));
+  assert.ok(Math.abs(an.apogee.alt - demoTruth.apogee_m) < 1.0);
+  const flight = [tr.segments[2], tr.segments[3]];
+  assert.ok(an.tLaunch > tr.t[flight[0].start] && an.landed.index < flight[1].end);
+  assert.ok(an.touchdown.index >= flight[1].start); // the part after the restart belongs to the flight
+});
+
+test('several power-ups: a restart in flight without its boot record stays part of the flight', () => {
+  const log = fivePowerUps();
+  log.records = log.records.filter((r) => r.type !== 'boot' || r.since_launch_ms === NOT_IN_FLIGHT);
+  const tr = buildTrack(log, vehicle);
+  assert.equal(tr.segments.length, 6);
+  const an = analyze(tr);
+  assert.ok(an.touchdown.index >= tr.segments[3].start && an.landed.index >= tr.segments[3].start);
+});
+
+test('several power-ups: a flight resumed only after some PAD records without pressure stays one flight', () => {
+  const log = fivePowerUps();
+  const i = log.records.findIndex((r) => r.type === 'boot' && r.since_launch_ms !== NOT_IN_FLIGHT);
+  Object.assign(log.records[i], { resumed_state: 0, since_launch_ms: NOT_IN_FLIGHT, pad_pressure_pa: 0 });
+  for (const r of log.records.slice(i).filter((x) => x.type === 'data').slice(0, 30)) Object.assign(r, { state: 0, pressure_pa: 0 });
+  const tr = buildTrack(log, vehicle);
+  assert.equal(tr.state[tr.segments[3].start], 0);
+  const an = analyze(tr);
+  assert.ok(an.touchdown.index >= tr.segments[3].start && an.landed.index >= tr.segments[3].start);
+});
+
+test('several power-ups: a flight with no landing record does not take one from a later power-up', () => {
+  const log = fivePowerUps();
+  const first = log.records.findIndex((r) => r.state === 1);
+  const last = log.records.findLastIndex((r) => r.type === 'boot' && r.boot_count === 5);
+  for (const r of log.records.slice(first, last)) if (r.state === 4) r.state = 3;
+  let an = analyze(buildTrack(log, vehicle));
+  assert.equal(an.landed, null);
+  assert.equal(an.flightEndT, an.touchdown.t);
+  // cut in the air: no touchdown either, and the flight view ends with the flight's own records
+  const descent = log.records.findIndex((r, k) => k > first && r.state === 3);
+  log.records.splice(descent + 200, last - descent - 200);
+  const tr = buildTrack(log, vehicle);
+  an = analyze(tr);
+  assert.deepEqual([an.landed, an.touchdown], [null, null]);
+  assert.equal(an.flightEndT, tr.t[tr.segments.at(-2).start - 1]);
 });
 
 /** A header part 2 record (the firmware build commit) with a valid CRC. */

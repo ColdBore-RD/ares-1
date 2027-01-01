@@ -5,6 +5,7 @@ All notable changes to this project are listed here. The format follows [Keep a 
 ## [Unreleased]
 
 ### Fixed
+- Replay: in a file with several power-ups, the height, the events, the landing and the flight time are those of the power-up that holds the launch. The pad pressure came from the first power-up and the landing could be one from before the launch, so the apogee was wrong. A restart in flight stays part of its flight.
 - Live view: a flight computer or a LoRa receiver, which send no IMU samples by design, no longer shows the warning "No valid samples". The pill says "Connected" and the text names the board. A board that has said nothing yet gets 7 s before the warning. The warning stays for a board that should stream and does not.
 - Radio panel: 7 s after the last packet the state, self-test, battery and signal cells turn grey and say "stale" with their age, and no longer "go". An old "go" stayed on screen.
 - Live view: a value that is pending or missing is grey too, in the Radio and the Flight computer panel.

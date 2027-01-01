@@ -154,6 +154,8 @@ Written once after every start of the processor, before the first data record of
 
 After a restart the millisecond clock starts again, so the time of the records after it is not known exactly. `since_launch_ms` is the value the firmware saved before it lost power; it does not include the time the processor was off. A reader puts the later records at the latest of "just after the last record before the restart" and "launch time + `since_launch_ms`", and marks every time after the restart as approximate. A reader also treats a clock that goes backward, with or without a boot record, as a restart.
 
+A file can hold several power-ups. The viewer's numbers are those of the one with the first BOOST record: the pad pressure comes from its PAD records before that BOOST, and the landing is looked for after it, in the same power-up. A restart belongs to the flight before it when its boot record has a `since_launch_ms`, when its records start in BOOST, COAST or DESCENT, or when they go from PAD straight to COAST or DESCENT. Any other restart is a new power-up.
+
 ## Time record (type 4)
 
 The GPS receiver's UTC date and time, so a log can be tied to its launch day (`<IIHBBBBBxH10xHH`). The flight computer writes one in each boot's part of a file, at the first valid RMC sentence (status A) after it starts logging; a log from a unit that never had a fix has none.
